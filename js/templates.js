@@ -554,6 +554,8 @@ const trayStage = h => {
 };
 // Mailer: ears in, front + back walls up, side walls, fold-over walls over the ears, then the lid:
 // its side flaps bend in, the tuck flap bends, and the lid closes
+// the base is the panel with the locking slots in it (the lid is about the same size, so size alone can't tell)
+const slottedRoot = net => net.panels.reduce((a, b) => ((b.holes || []).length > (a.holes || []).length || ((b.holes || []).length === (a.holes || []).length && b.A > a.A)) ? b : a).idx;
 const isLidPanel = o => o && o.depth === 2 && !o.perpToParent && o.kids.length > 0 && o.child.A > 0.5 * o.parent.A;
 const mailerStage = (h, net) => {
   if (h.parentIsRoot) return h.kids.some(k => Math.abs(k.axis.u[0] * h.axis.u[0] + k.axis.u[1] * h.axis.u[1]) < 0.7) ? 1 : 2;
@@ -609,7 +611,7 @@ const FOLD3D = {
   auto: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, angle: h => isDiagonal(h) ? 0 : undefined },   // the glued diagonal crease lies flat in the erected box
   sleeve: { upright: true, root: cartonRoot, stage: h => h.glue ? 0 : 1 },
   rsc: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
-  mailer: { stage: mailerStage },
+  mailer: { root: slottedRoot, stage: mailerStage },
   lid_tray: { parts: { Base: { stage: trayStage }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_tube: { parts: { Base: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_dw: { parts: { Base: { stage: trayStage }, Lid: { stage: trayStage, lid: { flip: true } } } },
@@ -629,7 +631,7 @@ const FOLD3D = {
   tag_neck: { stage: leftFirst, angle: () => FLAT },
   card_ticket: { stage: leftFirst, angle: () => FLAT },
   card_invite: { stage: (h, net, v) => v.layout === 'trifold' ? rightFirst(h) : leftFirst(h), angle: () => FLAT },
-  tray: { stage: trayStage }, foldtray: { stage: trayStage },
+  tray: { stage: trayStage }, foldtray: { root: slottedRoot, stage: trayStage },
   nest_tray: { stage: trayStage, angle: (h, net, v) => {             // walls lean out; corner flaps follow the leaning wall
     const a = clamp(v.ang, 0, 40) * D2R;
     return h.depth === 1 ? 90 - v.ang : Math.acos(Math.sin(a) ** 2) / D2R;
