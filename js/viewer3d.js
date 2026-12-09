@@ -90,6 +90,19 @@ const Viewer3D = (() => {
       part.foldBox = fold.clone().translate(new THREE.Vector3(dx, -fold.min.y, -(fold.min.z + fold.max.z) / 2));
       cursor = maxX + dx;
     }
+    // lids that must line up corner-to-corner (polygon box): find the polygon's true centre and the turn that
+    // puts the flipped lid's corners onto the base's corners — odd polygons are not symmetric about the flip axis
+    const base0 = model.find(p => !p.lid);
+    const polyOf = part => { const Mf = Fold3D.pose(part.net, part.T, 1, part.angleOf), A = Mf[part.T.root], pts = part.net.panels[part.T.root].pts;
+      const w = pts.map(q => { const r = Fold3D.apply(A, [q.x, q.y, 0]); return new THREE.Vector3(r[0], r[1], r[2]).applyMatrix4(part.slot); });
+      const c = w.reduce((s, v) => s.add(v), new THREE.Vector3()).multiplyScalar(1 / w.length); return { w, c }; };
+    for (const part of model) if (part.lid && part.lid.match && base0) {
+      const B = polyOf(base0), L = polyOf(part), n = B.w.length, cy = part.foldBox.getCenter(new THREE.Vector3()).y;
+      const thB = Math.atan2(B.w[0].z - B.c.z, B.w[0].x - B.c.x);
+      const thL = Math.atan2(L.w[0].z - L.c.z, -(L.w[0].x - L.c.x));      // after the half-turn about Z, x changes sign
+      const st = 2 * Math.PI / n; let d = ((thB - thL) % st + st) % st; if (d > st / 2) d -= st;
+      part.match = { c: new THREE.Vector3(L.c.x, cy, L.c.z), to: B.c.clone(), yaw: -d };
+    }
     pose();
   }
   function applyPanels(part) {
@@ -103,12 +116,14 @@ const Viewer3D = (() => {
   function lidMatrix(part, base, q) {
     const from = part.foldBox, to = base.foldBox, c0 = from.getCenter(new THREE.Vector3()), h = from.max.y - from.min.y;
     const t = Math.max(0.15, +(res3d && res3d.t) || 0.3);
-    const hover = new THREE.Vector3((to.min.x + to.max.x) / 2, to.max.y + h / 2 + Math.max(20, h * 0.6), (to.min.z + to.max.z) / 2);
+    const mt = part.match; if (mt) c0.copy(mt.c);
+    const hover = new THREE.Vector3(mt ? mt.to.x : (to.min.x + to.max.x) / 2, to.max.y + h / 2 + Math.max(20, h * 0.6), mt ? mt.to.z : (to.min.z + to.max.z) / 2);
     const final = new THREE.Vector3(hover.x, to.max.y + t - h / 2, hover.z);
     const ease = k => k * k * (3 - 2 * k), a = ease(clamp(q / 0.55, 0, 1)), b = ease(clamp((q - 0.55) / 0.45, 0, 1));
     const pos = a < 1 ? c0.clone().lerp(hover, a) : hover.clone().lerp(final, b);
     if (a < 1) pos.y += Math.sin(a * Math.PI) * h * 0.6;
     const rot = part.lid.flip === 'x' ? new THREE.Matrix4().makeRotationX(Math.PI * a) : new THREE.Matrix4().makeRotationZ(part.lid.flip ? Math.PI * a : 0);   // flip along the long axis so asymmetric lids (coffin) still match
+    if (mt) rot.premultiply(new THREE.Matrix4().makeRotationY(mt.yaw * a));
     return new THREE.Matrix4().makeTranslation(pos.x, pos.y, pos.z).multiply(rot).multiply(new THREE.Matrix4().makeTranslation(-c0.x, -c0.y, -c0.z));
   }
   function pose() {

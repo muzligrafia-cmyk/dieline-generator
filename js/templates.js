@@ -631,7 +631,7 @@ const FOLD3D = {
   lid_tube: { parts: { Base: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_dw: { parts: { Base: { stage: trayStage, angle: dwAngle }, Lid: { stage: trayStage, angle: dwAngle, lid: { flip: true } } } },
   lid_poly: { parts: { Base: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0 },
-                       Lid: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0, lid: { flip: true } } } },
+                       Lid: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0, lid: { flip: true, match: true } } } },
   lid_coffin: { parts: { Base: { stage: trayStage, angle: polyFlapAngle }, Lid: { stage: trayStage, angle: polyFlapAngle, lid: { flip: true } } } },
   polytray: { stage: trayStage, angle: polyFlapAngle },
   env4: { parts: { Envelope: { stage: env4Stage, angle: env4Angle, layer: env4Layer }, Liner: { angle: () => 0 } } },
