@@ -112,6 +112,8 @@ const Fold3D = (() => {
     const s0 = panels.reduce((s, f) => s + Math.sign(f.area), 0) >= 0 ? 1 : -1;
     const good = panels.filter(f => Math.sign(f.area) === s0);
     good.forEach((f, i) => { f.idx = i; f.c = cen(f.pts); f.A = Math.abs(f.area); });
+    // panels that carry a glue area
+    for (const gp of P.glue) for (const pl of flatten(gp)) { if (pl.length < 3) continue; const c = cen(pl), f = good.find(g => inside(c, g.pts)); if (f) f.glue = true; }
     // holes (windows, hand holes) go into the panel that contains them
     for (const ip of P.inner) for (const pl of flatten(ip)) { if (pl.length < 3) continue; const c = cen(pl), f = good.find(g => inside(c, g.pts)); if (f) (f.holes = f.holes || []).push(pl); }
     // hinges
@@ -179,10 +181,12 @@ const Fold3D = (() => {
   function pose(net, T, progress, angleOf) {
     const M = new Array(net.panels.length).fill(null);
     M[T.root] = I();
-    const D = Math.max(1, T.maxD), win = 0.45, step = (1 - win) / Math.max(1, D - 1);
+    // every fold belongs to a stage; stages run one after the other (slightly overlapping)
+    const stages = [...new Set(T.order.filter(g => g !== T.root).map(g => T.stage[g]))].sort((a, b) => a - b);
+    const k = Math.max(1, stages.length), win = Math.min(0.55, 1.35 / k), step = k > 1 ? (1 - win) / (k - 1) : 0;
     for (const g of T.order) {
       if (g === T.root) continue;
-      const pnl = net.panels[g], d = T.depth[g], s = D === 1 ? 0 : (d - 1) * step;
+      const pnl = net.panels[g], s = stages.indexOf(T.stage[g]) * step;
       let k = clamp((progress - s) / win, 0, 1); k = k * k * (3 - 2 * k);
       const ang = angleOf(g) * D2R * k;
       M[g] = mul(M[T.par[g]], rotAbout(pnl.axis.p, pnl.axis.u, ang));
@@ -201,11 +205,21 @@ const Fold3D = (() => {
       // so they sit on the inside surface instead of poking through it
       const t = Math.max(0.1, +res.t || 0.3), isLeaf = g => !T.par.some((p, i) => p === g && i !== g);
       const extra = g => {
-        const pn = net.panels[g], par = net.panels[T.par[g]]; if (!isLeaf(g) || pn.A >= par.A) return 0;
+        const pn = net.panels[g], par = net.panels[T.par[g]]; if (!isLeaf(g) || (T.par[g] === T.root && !rules.layer) || pn.A >= par.A) return 0;
         const { p, u } = pn.axis; let ext = 0; for (const q of pn.pts) ext = Math.max(ext, Math.abs((q.x - p.x) * u[1] - (q.y - p.y) * u[0]));
         return ext > 0 ? Math.atan(1.2 * t / ext) / D2R : 0;
       };
-      const angleOf = g => { const pn = net.panels[g], h = { child: pn, parent: net.panels[T.par[g]], axis: pn.axis, depth: T.depth[g] }; const a = rules.angle ? rules.angle(h, net, res.v) : undefined; const base = a === undefined ? 90 : a; return base === 0 ? 0 : base + extra(g); };
+      // what the rules get to know about each fold
+      const rootP = net.panels[T.root], kids = g => T.order.filter(i => T.par[i] === g);
+      const info = g => {
+        const pn = net.panels[g], par = net.panels[T.par[g]], u = pn.axis.u, pu = par.axis ? par.axis.u : null;
+        return { g, child: pn, parent: par, axis: pn.axis, depth: T.depth[g], leaf: isLeaf(g), glue: !!pn.glue, kids: kids(g).map(i => net.panels[i]),
+          parentIsRoot: T.par[g] === T.root, vertical: Math.abs(u[0]) < 0.05, horizontal: Math.abs(u[1]) < 0.05,
+          perpToParent: pu ? Math.abs(u[0] * pu[0] + u[1] * pu[1]) < 0.7 : true, below: pn.c.y > rootP.c.y, info };
+      };
+      const angleOf = g => { const h = info(g), a = rules.angle ? rules.angle(h, net, res.v) : undefined, base = a === undefined ? 90 : a; return base === 0 ? 0 : base + extra(g) * (1 + (rules.layer ? rules.layer(h, net, res.v) : 0)); };
+      T.stage = T.order.map(() => 0);
+      for (const g of T.order) if (g !== T.root) { const st = rules.stage ? rules.stage(info(g), net, res.v) : undefined; T.stage[g] = st === undefined ? T.depth[g] : st; }
       parts.push({ P, net, T, angleOf });
     }
     return parts;

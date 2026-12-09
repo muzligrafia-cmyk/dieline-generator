@@ -7,7 +7,10 @@ const Viewer3D = (() => {
   const BOARDS = { white: ['White board', '#f2efe8'], kraft: ['Kraft', '#c79a63'], grey: ['Grey board', '#a9adab'], black: ['Black board', '#2b2b2b'] };
   let el = null, renderer, scene, camera, controls, root, ground, active = false, model = null, meshes = [], progress = 1, playing = false, playT0 = 0, playFrom = 0;
   let board = 'white', lastKey = '', needFit = true, raf = 0;
-  const NET_TO_WORLD = () => new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);   // x → x, z (fold side) → up, y → −z
+  let upright = false;
+  // flat-lying (trays): x → x, fold side (z) → up, y → −z.  Upright (cartons): net top → up, printed side → towards the camera
+  const NET_TO_WORLD = () => upright ? new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)
+                                     : new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
 
   function ui() {
     el = document.createElement('div'); el.id = 'view3d';
@@ -60,7 +63,7 @@ const Viewer3D = (() => {
   function recolour() { const m = mats(); for (const x of meshes) x.group.traverse(o => { if (o.isMesh) o.material = m.face; else if (o.isLineSegments) o.material = m.line; }); }
 
   function rebuild(res, rules) {
-    clear(); model = Fold3D.model(res, rules || {});
+    clear(); model = Fold3D.model(res, rules || {}); upright = !!(rules && rules.upright);
     const t = Math.max(0.15, +res.t || 0.3), m = mats();
     for (const part of model) {
       part.net.panels.forEach((pn, i) => {

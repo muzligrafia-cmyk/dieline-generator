@@ -520,15 +520,50 @@ function build(state) {
   return { tpl, t, v, autoVals, parts: res.parts, info: res.info, warn: warns, bounds, ann };
 }
 
-// ---- 3D folding: which templates can be shown in 3D, and any fold angles that are not 90° ----
-// angle(h, net, v) gets the hinge (h.child / h.parent panels, h.axis.u = hinge direction, h.depth)
-// and returns degrees, or undefined for the default 90°.
+// ---- 3D folding: which templates can be shown in 3D, their fold order and any angles that are not 90° ----
+// The rules get one fold at a time (h): h.child / h.parent panels, h.depth, h.leaf (nothing hangs off it),
+// h.glue (carries a glue area), h.vertical / h.horizontal crease, h.perpToParent, h.below (lower half of the net),
+// h.parentIsRoot, h.info(i) for any other panel. stage() returns the step number (lower folds first);
+// angle() returns degrees or undefined for 90°. Small flaps that end up against another panel are
+// automatically tilted a board-thickness further so they sit on the inside.
 const isDiagonal = h => Math.abs(h.axis.u[0]) > 0.05 && Math.abs(h.axis.u[1]) > 0.05;
+// Tuck-end cartons and the sleeve: glue flap in first, then the body tube, then each end:
+// small flaps (dust flaps, snap-lock side flaps) → bigger flaps → tuck pre-bent → lid closes. Bottom end before top end.
+const onBody = h => h.parentIsRoot || (h.parent.axis && Math.abs(h.parent.axis.u[0]) < 0.05);
+// size rank of a flap among the flaps on the same end of the body (0 = smallest); returns [rank, number of ranks]
+const endFlapRank = (h, net) => {
+  const flaps = net.panels.map((p, i) => p.axis && i !== h.g ? h.info(i) : null).filter(o => o && !o.vertical && o.leaf && o.below === h.below && onBody(o));
+  const sizes = [...new Set(flaps.map(o => Math.round(o.child.A / 50)).concat(Math.round(h.child.A / 50)))].sort((x, y) => x - y);
+  return [sizes.indexOf(Math.round(h.child.A / 50)), sizes.length];
+};
+const cartonStage = (h, net) => {
+  if (h.vertical && h.glue) return 0;                              // side-seam glue flap
+  if (h.vertical) return 1;                                         // body panels form the tube
+  const end = h.below ? 2 : 12;                                     // bottom end first, then the top end
+  if (onBody(h) && h.leaf) return end + 0.4 * endFlapRank(h, net)[0];   // flaps on the body: smaller ones first (dust flaps, then snap-lock flaps)
+  if (onBody(h)) return end + 2;                                    // lid / closing panel carrying the tuck flap
+  return end + 1.5;                                                 // tuck flap: bent in just before the lid closes
+};
+// flaps folded earlier sit further inside, under the ones folded after them
+const cartonLayer = (h, net) => { if (h.vertical || !h.leaf || !onBody(h)) return 0; const [r, n] = endFlapRank(h, net); return n - 1 - r; };
+// Trays: corner flaps / ears in first, then the walls that carry them, then the other walls, then fold-over walls
+const trayStage = h => {
+  if (h.parentIsRoot) return h.kids.some(k => Math.abs(k.axis.u[0] * h.axis.u[0] + k.axis.u[1] * h.axis.u[1]) < 0.7) ? 1 : 2;
+  if (h.perpToParent) return 0;                                     // corner glue flaps / ears
+  return 3;                                                         // fold-over strip and inner wall
+};
+// cartons and sleeves stand on the biggest body panel that is not the one carrying the glue flap
+const cartonRoot = net => {
+  const glueSide = new Set(net.hinges.filter(h => net.panels[h.f1].glue || net.panels[h.f2].glue).flatMap(h => [h.f1, h.f2]));
+  return net.panels.filter(p => !p.glue && !glueSide.has(p.idx)).reduce((a, b) => (!a || b.A > a.A ? b : a), null)?.idx;
+};
 const FOLD3D = {
-  rte: {}, rte_sw: {}, ste: {}, ste_back: {}, snap: {},
-  auto: { angle: h => isDiagonal(h) ? 0 : undefined },             // the glued diagonal crease lies flat in the erected box
-  sleeve: {}, tray: {}, foldtray: {},
-  nest_tray: { angle: (h, net, v) => {                             // walls lean out; corner flaps follow the leaning wall
+  rte: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, rte_sw: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, ste: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
+  ste_back: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, snap: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
+  auto: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, angle: h => isDiagonal(h) ? 0 : undefined },   // the glued diagonal crease lies flat in the erected box
+  sleeve: { upright: true, root: cartonRoot, stage: h => h.glue ? 0 : 1 },
+  tray: { stage: trayStage }, foldtray: { stage: trayStage },
+  nest_tray: { stage: trayStage, angle: (h, net, v) => {             // walls lean out; corner flaps follow the leaning wall
     const a = clamp(v.ang, 0, 40) * D2R;
     return h.depth === 1 ? 90 - v.ang : Math.acos(Math.sin(a) ** 2) / D2R;
   } },
