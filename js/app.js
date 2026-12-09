@@ -428,7 +428,7 @@ annEdit.addEventListener('blur', () => closeAnnEditor(true));
 const annBtn = $('#zAnn'); annBtn.classList.toggle('on', showAnn);
 annBtn.onclick = () => { showAnn = !showAnn; LS.set('dlg.ann', showAnn); annBtn.classList.toggle('on', showAnn); drawAnn(); };
 let drag = null;
-svg.addEventListener('pointerdown', e => { const ag = e.target.closest && e.target.closest('.ann'); if (ag) { e.preventDefault(); openAnnEditor(ag); return; } if (annKey) annEdit.blur(); drag = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y }; svg.setPointerCapture(e.pointerId); svg.classList.add('drag'); });
+svg.addEventListener('pointerdown', e => { const ag = e.target.closest && e.target.closest('.ann'); if (ag) { e.preventDefault(); openAnnEditor(ag); return; } if (annKey) annEdit.blur(); e.preventDefault(); window.getSelection && window.getSelection().removeAllRanges(); drag = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y }; svg.setPointerCapture(e.pointerId); svg.classList.add('drag'); });
 svg.addEventListener('pointermove', e => { if (!drag) return; const s = vb.w / svg.clientWidth; vb.x = drag.vx - (e.clientX - drag.x) * s; vb.y = drag.vy - (e.clientY - drag.y) * s; setVB(); });
 const endDrag = () => { drag = null; svg.classList.remove('drag'); };
 svg.addEventListener('pointerup', endDrag); svg.addEventListener('pointercancel', endDrag);
