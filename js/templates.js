@@ -581,6 +581,28 @@ const cartonRoot = net => {
   const glueSide = new Set(net.hinges.filter(h => net.panels[h.f1].glue || net.panels[h.f2].glue).flatMap(h => [h.f1, h.f2]));
   return net.panels.filter(p => !p.glue && !glueSide.has(p.idx)).reduce((a, b) => (!a || b.A > a.A ? b : a), null)?.idx;
 };
+// ---- flat folds (envelopes, cards): flaps close flat (180°) in order; each later flap lies on top ----
+const FLAT = 180;
+const sideOf = h => h.vertical ? (h.child.c.x < h.parent.c.x ? 'left' : 'right') : (h.child.c.y > h.parent.c.y ? 'bottom' : 'top');
+// four-flap style envelopes: (box walls up), side flaps, bottom flap, top flap last
+const envBoxDepth = v => (v.depth || 0) > 0;
+const env4Stage = (h, net, v) => {
+  if (envBoxDepth(v) && h.parentIsRoot) return 0;                  // box walls
+  return ({ left: 1, right: 1, bottom: 2, top: 3 })[sideOf(h.parentIsRoot || !envBoxDepth(v) ? h : h.info(net.panels.indexOf(h.parent)))];
+};
+const env4Angle = (h, net, v) => envBoxDepth(v) ? 90 : FLAT;
+const env4Layer = (h, net, v) => envBoxDepth(v) && !h.parentIsRoot ? 3 - env4Stage(h, net, v) : 0;
+// side-seam style (side-seam envelope, pocket sleeve): glue flap, bottom flap, back panel over them, closing flap last
+const seamStage = h => h.glue && h.vertical ? 0 : h.glue ? 1 : h.vertical ? 2 : 3;
+// flapless: side flaps, then the back folds up over them (box version: walls first)
+const flaplessStage = (h, net, v) => envBoxDepth(v) && h.parentIsRoot ? 0 : h.glue ? 1 : 2;
+// trifold: pocket glue flaps, pocket, inner panel, closing flap last
+const trifoldStage = h => h.parentIsRoot ? (sideOf(h) === 'left' ? 10 : 0) : -h.depth;
+// polygon envelope: triangles one after another around the middle
+const polyEnvStage = (h, net) => { const r = net.panels.find(p => !p.axis) || net.panels[0]; return Math.atan2(h.child.c.y - r.c.y, h.child.c.x - r.c.x); };
+// cards: inner / left panels first, outer / right ones after
+const leftFirst = h => h.child.c.x + h.child.c.y * 1e-3;
+const rightFirst = h => -h.child.c.x;
 const FOLD3D = {
   rte: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, rte_sw: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, ste: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
   ste_back: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, snap: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
@@ -595,6 +617,18 @@ const FOLD3D = {
                        Lid: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, angle: polyTubeAngle, lid: { flip: false } } } },
   lid_coffin: { parts: { Base: { stage: trayStage, angle: polyFlapAngle }, Lid: { stage: trayStage, angle: polyFlapAngle, lid: { flip: true } } } },
   polytray: { stage: trayStage, angle: polyFlapAngle },
+  env4: { parts: { Envelope: { stage: env4Stage, angle: env4Angle, layer: env4Layer }, Liner: { angle: () => 0 } } },
+  env_petal: { stage: env4Stage, angle: env4Angle, layer: env4Layer },
+  env_poly: { stage: polyEnvStage, angle: () => FLAT },
+  env_seam: { stage: seamStage, angle: () => FLAT },
+  env_sleeve: { stage: seamStage, angle: () => FLAT },
+  env_flapless: { stage: flaplessStage, angle: (h, net, v) => envBoxDepth(v) ? 90 : FLAT },
+  env_trifold: { stage: trifoldStage, angle: () => FLAT },
+  tag_hang: {}, tag_door: {}, card_shape: {},
+  tag_fold: { angle: () => FLAT },
+  tag_neck: { stage: leftFirst, angle: () => FLAT },
+  card_ticket: { stage: leftFirst, angle: () => FLAT },
+  card_invite: { stage: (h, net, v) => v.layout === 'trifold' ? rightFirst(h) : leftFirst(h), angle: () => FLAT },
   tray: { stage: trayStage }, foldtray: { stage: trayStage },
   nest_tray: { stage: trayStage, angle: (h, net, v) => {             // walls lean out; corner flaps follow the leaning wall
     const a = clamp(v.ang, 0, 40) * D2R;

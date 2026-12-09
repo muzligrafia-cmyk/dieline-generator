@@ -30,7 +30,7 @@ The material thickness is built into the formulas (a panel between two 90° fold
 
 ### 3D view and assembly
 
-Click **3D** at the bottom right of the preview. It's available for the folding cartons, corrugated boxes, boxes with lid, the sleeve and the trays so far. Boxes with a separate lid fold both pieces, then lift the lid over and close it.
+Click **3D** at the bottom right of the preview. It's available for the folding cartons, corrugated boxes, boxes with lid, the sleeve, the trays, all envelopes and all cards & tags so far. Boxes with a separate lid fold both pieces, then lift the lid over and close it.
 
 - **Fold:** plays the assembly (it opens on the folded box; tick **Settings → 3D view → Play the fold-up when opening 3D** to start the animation automatically) from the flat sheet to the finished box. The slider lets you scrub to any point, and **Flat** / **Folded** jump to either end.
 - **Camera:** drag to rotate, scroll to zoom, right-drag to pan. **Reset view** reframes it.
@@ -40,6 +40,7 @@ Click **3D** at the bottom right of the preview. It's available for the folding 
 - **Assembly order:**
   - **Cartons and sleeve:** the glue flap goes in first, then the body forms the tube, then each end closes, bottom first. At each end the smallest flaps go first (dust flaps, then the snap-lock flaps); the tuck flap bends in, then the lid closes.
   - **Trays:** corner flaps and ears go in first, then the walls carrying them, then the other walls, then any fold-over walls.
+- **Envelopes and cards:** flaps close flat (180°), and each later flap lies on top of the earlier ones. Four-flap and petal envelopes go sides, bottom, then top. Side-seam envelopes and pocket sleeves go glue flap, bottom flap, back panel, then the closing flap. Envelopes with a box depth raise their walls first, then close the flaps over the top. Cards without creases are just shown as the flat piece.
 - **Mailer:** ears in, front and back walls, side walls, fold-overs, then the lid (side flaps and tuck bend in, then it closes).
 - **Inside flaps:** glue flaps, dust flaps, tuck flaps and corner flaps end up on the inside. Flaps folded earlier sit under the ones folded after them.
 - **Orientation:** cartons and the sleeve stand upright; trays sit flat.

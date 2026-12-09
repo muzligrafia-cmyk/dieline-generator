@@ -165,3 +165,4 @@ body.mode3d #view,body.mode3d #warn,body.mode3d #status,body.mode3d #zIn,body.mo
 #zoomBtns{z-index:2}
 #z3d{font-weight:700}
 #z3d.dim{opacity:.45}
+#view3d.nofold .v3play,#view3d.nofold .v3slider,#view3d.nofold .v3pct,#view3d.nofold .v3flat,#view3d.nofold .v3done{display:none}

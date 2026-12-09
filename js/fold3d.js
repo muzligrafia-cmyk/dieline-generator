@@ -111,7 +111,8 @@ const Fold3D = (() => {
     const panels = faces.filter(f => Math.sign(f.area) !== 0 && Math.abs(f.area) > 0.5 && !(Math.abs(Math.abs(f.area) - total) < 0.5 && f.hs.every(h => edges[h.e].kind === 'cut')));
     // keep the orientation that the panels actually have (the outer face is the odd one out)
     const s0 = panels.reduce((s, f) => s + Math.sign(f.area), 0) >= 0 ? 1 : -1;
-    const good = panels.filter(f => Math.sign(f.area) === s0);
+    let good = panels.filter(f => Math.sign(f.area) === s0);
+    if (!good.length) good = faces.filter(f => Math.abs(f.area) > 0.5).slice(0, 1);   // no creases at all: the whole blank is one panel
     good.forEach((f, i) => { f.idx = i; f.c = cen(f.pts); f.A = Math.abs(f.area); });
     // panels that carry a glue area
     for (const gp of P.glue) for (const pl of flatten(gp)) { if (pl.length < 3) continue; const c = cen(pl), f = good.find(g => inside(c, g.pts)); if (f) f.glue = true; }
@@ -190,7 +191,9 @@ const Fold3D = (() => {
       const pnl = net.panels[g], s = stages.indexOf(T.stage[g]) * step;
       let k = clamp((progress - s) / win, 0, 1); k = k * k * (3 - 2 * k);
       const ang = angleOf(g) * D2R * k;
-      M[g] = mul(M[T.par[g]], rotAbout(pnl.axis.p, pnl.axis.u, ang));
+      // flat (180°) folds: lift the panel by whole board thicknesses so stacked layers don't pass through each other
+      const lift = (T.lift && T.lift[g]) ? T.lift[g] * (T.t || 0.3) * k : 0;
+      M[g] = mul(M[T.par[g]], lift ? mul([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, lift], rotAbout(pnl.axis.p, pnl.axis.u, ang)) : rotAbout(pnl.axis.p, pnl.axis.u, ang));
     }
     return M;
   }
@@ -207,7 +210,7 @@ const Fold3D = (() => {
       // so they sit on the inside surface instead of poking through it
       const t = Math.max(0.1, +res.t || 0.3), isLeaf = g => !T.par.some((p, i) => p === g && i !== g);
       const extra = g => {
-        const pn = net.panels[g], par = net.panels[T.par[g]]; if (!isLeaf(g) || (T.par[g] === T.root && !rules.layer) || pn.A >= par.A) return 0;
+        const pn = net.panels[g], par = net.panels[T.par[g]]; if (!isLeaf(g) || (!rules.layer && (T.par[g] === T.root || pn.A >= par.A))) return 0;
         const { p, u } = pn.axis; let ext = 0; for (const q of pn.pts) ext = Math.max(ext, Math.abs((q.x - p.x) * u[1] - (q.y - p.y) * u[0]));
         return ext > 0 ? Math.atan(1.2 * t / ext) / D2R : 0;
       };
@@ -219,9 +222,15 @@ const Fold3D = (() => {
           parentIsRoot: T.par[g] === T.root, vertical: Math.abs(u[0]) < 0.05, horizontal: Math.abs(u[1]) < 0.05,
           perpToParent: pu ? Math.abs(u[0] * pu[0] + u[1] * pu[1]) < 0.7 : true, below: pn.c.y > rootP.c.y, info };
       };
-      const angleOf = g => { const h = info(g), a = rules.angle ? rules.angle(h, net, res.v) : undefined, base = a === undefined ? 90 : a; return base === 0 ? 0 : base + extra(g) * (1 + (rules.layer ? rules.layer(h, net, res.v) : 0)); };
+      const baseAngle = g => { const a = rules.angle ? rules.angle(info(g), net, res.v) : undefined; return a === undefined ? 90 : a; };
+      const angleOf = g => { const base = baseAngle(g); return base === 0 || base >= 170 ? base : base + extra(g) * (1 + (rules.layer ? rules.layer(info(g), net, res.v) : 0)); };
       T.stage = T.order.map(() => 0);
       for (const g of T.order) if (g !== T.root) { const st = rules.stage ? rules.stage(info(g), net, res.v) : undefined; T.stage[g] = st === undefined ? T.depth[g] : st; }
+      // panels folded flat stack in the order they fold: each later one sits one board thickness higher
+      T.t = t; T.lift = T.order.map(() => 0);
+      const flats = T.order.filter(g => g !== T.root && baseAngle(g) >= 170);
+      const ranks = [...new Set(flats.map(g => T.stage[g]))].sort((a, b) => a - b);
+      for (const g of flats) T.lift[g] = 1 + ranks.indexOf(T.stage[g]);
       parts.push({ P, net, T, angleOf, upright: !!rules.upright, lid: rules.lid || null });
     }
     return parts;

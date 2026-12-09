@@ -56,7 +56,7 @@ for (const id of Object.keys(FOLD3D)) {
     n3++;
     const M = Fold3D.pose(m.net, m.T, 1, m.angleOf);
     const lost = m.T.reachable < m.T.total, nan = M.some((A, i) => A && m.net.panels[i].pts.some(q => Fold3D.apply(A, [q.x, q.y, 0]).some(v => !isFinite(v))));
-    if (lost || nan || m.net.panels.length < 2) { console.log('3D PROBLEM', id, m.P.name, lost ? 'loose panels' : '', nan ? 'NaN' : '', 'panels ' + m.net.panels.length); bad++; }
+    if (lost || nan || !m.net.panels.length) { console.log('3D PROBLEM', id, m.P.name, lost ? 'loose panels' : '', nan ? 'NaN' : '', 'panels ' + m.net.panels.length); bad++; }
   }
 }
 console.log(TPL.length + ' templates, ' + n + ' cases run, ' + n3 + ' 3D models checked, ' + bad + ' problems');

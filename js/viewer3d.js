@@ -165,6 +165,7 @@ const Viewer3D = (() => {
       if (!FOLD3D[id]) { clear(); msg.textContent = '3D is not available for this template yet.'; msg.style.display = 'block'; return; }
       msg.style.display = 'none';
       res3d = res; rebuild(res, FOLD3D[id]);
+      el.classList.toggle('nofold', !model.some(p => p.net.hinges.length));   // flat pieces: nothing to fold
       if (!sameBox || needFit) { fitCamera(); needFit = false; }
       syncUI();
     },
