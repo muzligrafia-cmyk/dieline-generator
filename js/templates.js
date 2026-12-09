@@ -386,11 +386,67 @@ for (const t of TPL) for (const p of t.params) if (/radius/i.test(p.label)) p.ra
 const TPLMAP = Object.fromEntries(TPL.map(t => [t.id, t]));
 const fullName = t => t.name;
 // ---- Code system ----
-// FEFCO codes where a universal code exists; otherwise our own readable codes:
-// FC-<top><bottom>[-suffix]   B = tuck lid on back panel, F = tuck lid on front panel, S = snap lock, A = auto / crash lock
-//                             suffix: M = mirrored, T = thumb cutout, W = window
-// TR-GC tray glued corners · LB-TL telescope lid box · SL-4P sleeve (-T / -TT thumb notches)
-// EN-EF euro flap envelope · EN-PK pocket envelope · BG-SB square-bottom bag (-H handle holes) · PL-CE pillow box
+// FEFCO codes where a universal code exists; otherwise our own readable codes.
+// CODE_KEY below is the human-readable key shown in Settings → Code key (one entry per list category).
+const CODE_KEY = [
+  { cat: 'Folding cartons', codes: ['FC-'], pattern: 'FC-‹top›‹bottom›-‹extras›', example: 'FC-BS-T',
+    parts: [
+      ['Top and bottom closure', [['B', 'tuck lid on the back panel'], ['F', 'tuck lid on the front panel'], ['S', 'snap lock (1-2-3), bottom only'], ['A', 'auto / crash lock, bottom only']]],
+      ['Extras, after a dash', [['M', 'mirrored layout'], ['T', 'thumb cutout'], ['W', 'window']]]] },
+  { cat: 'Corrugated', codes: ['FEFCO'], pattern: 'FEFCO ‹number›', example: 'FEFCO 0201',
+    parts: [['International corrugated codes', [['0200', 'half slotted container (no top flaps)'], ['0201', 'regular slotted container'], ['0203', 'full overlap flaps'], ['0201 mod.', '0201 with custom flap settings'], ['0427', 'mailer, roll end, tuck front']]]] },
+  { cat: 'Boxes with lid', codes: ['LB-'], pattern: 'LB-‹type›-‹extras›', example: 'LB-TT',
+    parts: [
+      ['Tray box with lid', [['TN', 'no corner flaps'], ['TS', 'square corner glue flaps'], ['TT', 'tapered corner glue flaps']]],
+      ['Other types', [['TB', 'tube box  ·  -H hand holes'], ['DW', 'double-wall box'], ['P4, P6…', 'polygon box with lid (number = sides)'], ['CF', 'coffin box  ·  -D double walls']]]] },
+  { cat: 'Polygonal boxes', codes: ['PB-', 'TR-P'], pattern: 'PB-‹type›‹sides›', example: 'PB-PR6',
+    parts: [['Types', [['PB-PR6', 'prism box'], ['PB-PY6', 'pyramid box'], ['TR-P6', 'polygonal tray']]], ['Number', [['3…16', 'number of sides']]]] },
+  { cat: 'Pillow boxes', codes: ['PL-'], pattern: 'PL-‹ends›-‹extras›', example: 'PL-CE-TW',
+    parts: [
+      ['Ends', [['CE', 'curved ends'], ['PO', 'pointed ends'], ['SQ', 'square pillow']]],
+      ['Extras, after a dash', [['A', 'asymmetric ends'], ['T', 'thumb notch'], ['W', 'window'], ['O', 'oval hang hole']]],
+      ['Hanging tab', [['H1', 'tabs on both sides'], ['H2', 'double tab on one side, slot'], ['H3', 'double tab on one side, slot with centre hole']]]] },
+  { cat: 'Trays & sleeves', codes: ['TR-', 'SL-'], pattern: 'TR-‹type›  ·  SL-4P-‹extras›', example: 'TR-FB',
+    parts: [
+      ['Trays', [['TR-GC', 'tray, glued corners'], ['TR-FB', 'fold-back tray'], ['TR-NS', 'nestable tray']]],
+      ['Sleeve', [['SL-4P', 'four-panel sleeve'], ['-T', 'thumb notch'], ['-TT', 'thumb notch on both panels']]]] },
+  { cat: 'Envelopes', codes: ['EN-'], pattern: 'EN-‹type›-‹variant›‹extras›', example: 'EN-4F-EL',
+    parts: [
+      ['Four-flap  ·  EN-4F-', [['E', 'euro flap'], ['P', 'portrait'], ['O', 'open end'], ['W', 'wallet'], ['S', 'square'], ['+B', 'box depth'], ['+L', 'liner']]],
+      ['Petal  ·  EN-PT', [['-B', 'box depth'], ['K', 'slot + button lock']]],
+      ['Side-seam  ·  EN-SS-', [['D', 'dome flap'], ['R', 'rounded flap'], ['O', 'oval flap']]],
+      ['Trifold  ·  EN-TF-', [['P', 'point'], ['R', 'rounded point'], ['A', 'arc'], ['L', 'long point'], ['+K', 'pocket']]],
+      ['Pocket sleeve  ·  EN-PS-', [['C', 'thumb semicircle'], ['V', 'V notch'], ['A', 'wide arc'], ['W', 'soft wave'], ['D', 'diagonal'], ['R', 'round corner'], ['K', 'deep cusp'], ['S', 'stepped diagonal'], ['M', 'curved V']]],
+      ['Others', [['EN-PG6', 'polygon envelope (number = sides)'], ['EN-FL', 'flapless  ·  -B box depth']]]] },
+  { cat: 'Paper bags', codes: ['BG-', 'GB-'], pattern: 'BG-‹bottom›‹handle›-‹extras›', example: 'BG-FR',
+    parts: [
+      ['Bottom', [['F', 'folded (diamond) bottom'], ['S', 'slit bottom'], ['T', 'tapered slit bottom']]],
+      ['Handle', [['N', 'no handle'], ['R', 'rope holes'], ['D', 'die-cut slot'], ['L', 'loop handle'], ['P', 'flat paper strips']]],
+      ['Extras, after a dash', [['C', 'scalloped top edge'], ['M', 'mirrored layout']]],
+      ['Gift bags  ·  GB-', [['SL-C', 'snap-lock bottom, scalloped flap'], ['SL-R', 'round flap'], ['SL-H', 'flap with handle slot'], ['SL-S', 'straight flap'], ['TN', 'tent bag']]]] },
+  { cat: 'Cards & tags', codes: ['TG-', 'CD-'], pattern: 'TG-‹type›  ·  CD-‹type›', example: 'TG-H-CS',
+    parts: [
+      ['Hang tag  ·  TG-H-‹top›‹bottom›', [['S', 'square'], ['R', 'round'], ['C', 'chamfered'], ['P', 'point'], ['V', 'swallow-tail notch'], ['I', 'inverted corners'], ['L', 'leaf'], ['O / D', 'circle / diamond outline']]],
+      ['Other tags', [['TG-FT / FS', 'folded tag, fold at the top / side'], ['TG-BN', 'bottle neck tag  ·  2 two folds'], ['TG-DH', 'door hanger  ·  -K open hook']]],
+      ['Card shape  ·  CD-S-', [['RC', 'rectangle'], ['CI', 'circle'], ['OV', 'oval'], ['AR', 'arch'], ['DA', 'double arch'], ['SC', 'scalloped'], ['WV', 'wavy'], ['WO', 'wavy oval'], ['VT', 'vintage frame']]],
+      ['Ticket  ·  CD-T1 / T2 (single / double fold)', [['R', 'rounded corners at the folds'], ['N', 'notches at the folds'], ['P', 'perforated stub']]],
+      ['Invitation  ·  CD-I-', [['B / T / G', 'bifold / trifold / gatefold'], ['AU / AD', 'arched doors rising / falling'], ['W', 'S-wave door edges'], ['K', 'bracket door edges']]]] },
+  { cat: 'Geometric shapes', codes: ['GS-'], pattern: 'GS-‹shape›‹details›', example: 'GS-PR-N6',
+    parts: [
+      ['Prism  ·  GS-PR-', [['N6', 'regular polygon (number = sides)'], ['R', 'rectangle'], ['RH', 'rhombus'], ['TZ', 'trapezoid'], ['ST5', 'star (number = points)'], ['-O', 'oblique (leaning)'], ['-X', 'cross net']]],
+      ['Pyramids & gems', [['PY4 / FR4', 'pyramid / frustum (number = sides)'], ['GM-D / B / C / P', 'gem: diamond, brilliant, crystal, bipyramid + sides'], ['ST5', '3D star (number = points)']]],
+      ['Solids & spheres', [['PL-4 / 6 / 8 / 12 / 20', 'platonic solid (number = faces)'], ['GD2', 'geodesic sphere (number = detail)'], ['SPF12 / SPH8', 'gore sphere / hemisphere (number = gores)']]],
+      ['Round', [['CY / CN / CT', 'cylinder / cone / truncated cone'], ['-C', 'with end caps']]]] },
+];
+const escK = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function renderCodeKey(openCat) {
+  return `<div class="legend">` + CODE_KEY.map(f => `<details class="ck"${f.cat === openCat ? ' open' : ''}>
+  <summary><span class="ckname">${escK(f.cat)}</span><span class="ckcodes">${f.codes.map(c => `<code>${escK(c)}</code>`).join('')}</span></summary>
+  <div class="ckbody">
+    <div class="ckpat">Pattern <code>${escK(f.pattern)}</code>  ·  e.g. <code>${escK(f.example)}</code></div>
+    ${f.parts.map(([h, rows]) => `<div class="ckh">${escK(h)}</div><dl>${rows.map(([c, m]) => `<dt><code>${escK(c)}</code></dt><dd>${escK(m)}</dd>`).join('')}</dl>`).join('')}
+  </div></details>`).join('') + `</div>`;
+}
 const CODES = {
   rsc: v => { const k = v.top + '/' + v.bottom;
     return 'FEFCO ' + ({ 'meet/meet': '0201', 'full/full': '0203', 'none/meet': '0200' }[k] || '0201 mod.'); },

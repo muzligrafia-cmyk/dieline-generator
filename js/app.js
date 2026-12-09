@@ -151,20 +151,8 @@ function renderList() {
   }
   if (searching && !groups.some(g => g.items.length)) list.insertAdjacentHTML('beforeend', `<div class="empty">No box matches “${esc(leftQuery)}”.</div>`);
 }
-const LEGEND = `<div class="legend">
-<p><b>FC-</b> folding carton, followed by the top and the bottom closure:<br><b>B</b> tuck lid on the back panel · <b>F</b> tuck lid on the front panel · <b>S</b> snap lock · <b>A</b> auto / crash lock</p>
-<p>Suffix after a dash: <b>M</b> mirrored · <b>T</b> thumb cutout · <b>W</b> window</p>
-<p><b>BG-</b> paper bag, followed by the bottom and the handle:<br><b>F</b> folded (diamond) bottom · <b>S</b> slit bottom · <b>T</b> tapered slit bottom<br><b>N</b> no handle · <b>R</b> rope holes · <b>D</b> die-cut slot · <b>L</b> loop · <b>P</b> flat strips<br>Suffix: <b>C</b> scalloped top edge · <b>M</b> mirrored</p>
-<p><b>GB-SL-</b> gift bag with snap-lock bottom and flap: <b>C</b> scalloped · <b>R</b> round · <b>H</b> handle slot · <b>S</b> straight<br><b>GB-TN</b> tent bag</p>
-<p><b>FEFCO</b> international corrugated code (0200, 0201, 0203, 0427)</p>
-<p><b>LB-</b> box with lid: <b>TN / TS / TT</b> tray box (no / square / tapered corner flaps) · <b>TB</b> tube box (<b>-H</b> hand holes) · <b>DW</b> double-wall box · <b>P4…</b> polygon box with lid (number = sides) · <b>CF</b> coffin box (<b>-D</b> double walls)</p>
-<p><b>PB-PR6</b> prism box · <b>PB-PY6</b> pyramid box (number = sides)</p>
-<p><b>PL-</b> pillow box: <b>CE</b> curved ends · <b>PO</b> pointed ends · <b>SQ</b> square. Suffix: <b>A</b> asymmetric · <b>T</b> thumb notch · <b>W</b> window · <b>O</b> oval hang hole · <b>H1</b> tabs both sides · <b>H2 / H3</b> double side tab (slot / with centre hole)</p>
-<p><b>TR-GC</b> tray, glued corners · <b>TR-FB</b> fold-back tray · <b>TR-NS</b> nestable tray · <b>TR-P6</b> polygonal tray<br><b>SL-4P</b> sleeve (<b>-T</b> thumb notch, <b>-TT</b> on both panels)<br></p>
-<p><b>EN-</b> envelope: <b>4F-E / P / O / W / S</b> four-flap (euro, portrait, open end, wallet, square; <b>B</b> box depth, <b>L</b> liner) · <b>PT</b> petal (<b>-B</b> box, <b>K</b> lock) · <b>PG6</b> polygon envelope (number = sides) · <b>SS-D / R / O</b> side-seam (dome, rounded, oval flap) · <b>FL</b> flapless (<b>-B</b> box) · <b>TF-P / R / A / L</b> trifold (point, rounded, arc, long point; <b>K</b> pocket) · <b>PS-</b> pocket sleeve (<b>C</b> semicircle, <b>V</b>, <b>A</b> arc, <b>W</b> wave, <b>D</b> diagonal, <b>R</b> round corner, <b>K</b> cusp, <b>S</b> steps, <b>M</b> curved V)</p>
-<p><b>TG-</b> tag: <b>H-</b> hang tag + top/bottom letters (<b>S</b> square, <b>R</b> round, <b>C</b> chamfer, <b>P</b> point, <b>V</b> notch, <b>I</b> inverted corners, <b>L</b> leaf; <b>O</b> circle, <b>D</b> diamond) · <b>FT / FS</b> folded tag (top / side fold) · <b>BN</b> bottle neck (<b>2</b> two folds) · <b>DH</b> door hanger (<b>-K</b> hook)</p>
-<p><b>CD-</b> card: <b>S-</b> shape (<b>RC</b> rectangle, <b>CI</b> circle, <b>OV</b> oval, <b>AR</b> arch, <b>DA</b> double arch, <b>SC</b> scallop, <b>WV</b> wavy, <b>WO</b> wavy oval, <b>VT</b> vintage) · <b>T1 / T2</b> ticket, single / double fold (<b>R</b> rounded, <b>N</b> notched, <b>P</b> perforated stub) · <b>I-B / T / G</b> invitation, bifold / trifold / gatefold (<b>AU / AD</b> arched doors rising / falling, <b>W</b> wave, <b>K</b> bracket edges)</p>
-<p><b>GS-</b> geometric shape: <b>PR-</b> prism (<b>N6</b> regular 6 sides, <b>R</b> rectangle, <b>RH</b> rhombus, <b>TZ</b> trapezoid, <b>ST5</b> star; <b>-O</b> oblique, <b>-X</b> cross net) · <b>PY4 / FR4</b> pyramid / frustum · <b>GM-D / B / C / P</b> gem (diamond, brilliant, crystal, bipyramid) + sides · <b>ST5</b> 3D star · <b>PL-4 / 6 / 8 / 12 / 20</b> platonic solid by faces · <b>GD2</b> geodesic sphere by detail · <b>CY / CN / CT</b> cylinder, cone, truncated cone (<b>-C</b> caps) · <b>SPF / SPH</b> gore sphere / hemisphere + gores</p></div>`;
+// the code key (data lives in templates.js → CODE_KEY)
+const legendHTML = openCat => renderCodeKey(openCat);
 
 // ---------- right: parameters ----------
 function isOff(p) { return p.en && !(res && res.v[p.en]); }
@@ -558,7 +546,11 @@ function renderSettings() {
     inp.click();
   });
   sec('Code key');
-  el.insertAdjacentHTML('beforeend', LEGEND);
+  const kb = document.createElement('div'); kb.className = 'ckbar';
+  kb.innerHTML = '<button data-a="1">Expand all</button><button data-a="0">Collapse all</button>';
+  kb.querySelectorAll('button').forEach(b => b.onclick = () => el.querySelectorAll('details.ck').forEach(d => d.open = b.dataset.a === '1'));
+  el.appendChild(kb);
+  el.insertAdjacentHTML('beforeend', legendHTML(TPLMAP[state.tplId].cat));
   sec('App data');
   const ra = document.createElement('button'); ra.className = 'wide'; ra.textContent = 'Reset app data (keeps template bases)';
   ra.onclick = () => modal('Reset app data?', '<p>Clears the last opened box, colours, theme and list settings. Your saved template bases are kept.</p>', [['Cancel', () => {}], ['Reset', () => { wipeAppData(true); location.reload(); }, 'primary']]);
