@@ -620,10 +620,38 @@ const dwAngle = h => h.depth >= 4 && !h.perpToParent ? -90 : undefined;
 const polyRoot = net => net.panels.reduce((a, b) => { const n = p => net.hinges.filter(h => h.f1 === p.idx || h.f2 === p.idx).length; return n(b) > n(a) || (n(b) === n(a) && b.A > a.A) ? b : a; }).idx;
 const polyBoxStage = h => h.parentIsRoot ? (h.leaf ? 0 : 1) : h.glue ? 0.5 : 1;
 const polyBoxAngle = (h, net, v) => h.parentIsRoot ? 90 : 360 / Math.round(v.n);
+// ---- factory-glued sleeves (snap-lock, auto bottom): the glue flap folds, the sheet folds in half into the flat
+// glued sleeve, the sleeve pops open (through a parallelogram) and only then does the bottom close ----
+const bodyOrder = net => { const r = rootPanel(net), ys = r.pts.map(q => q.y), lo = Math.min(...ys) - 0.5, hi = Math.max(...ys) + 0.5;
+  return net.panels.filter(p => !p.glue && p.c.y > lo && p.c.y < hi).sort((a, b) => a.c.x - b.c.x); };
+// which tube corner a crease is (1 … n); corners alternate between closing flat (A) and opening flat (B) in the sleeve
+const sleeveCorner = (h, net) => { if (!inBodyRow(h, net)) return 0; const o = bodyOrder(net); if (h.glue) return o.length;
+  const i = o.indexOf(h.child), j = o.indexOf(h.parent); return i < 0 || j < 0 ? 0 : Math.min(i, j) + 1; };
+const tubeKeys = (h, net, fin, open, hold, square) => {
+  const c = sleeveCorner(h, net); if (!c) return null;
+  if (c % 2 === 0) return [[h.glue ? 0.04 : 0.16, 0], [h.glue ? 0.14 : 0.34, 178], [0.42, 178], [hold, 180 - open], [square, 180 - open], [square + 0.16, fin]];
+  return [[0.42, 0], [hold, open], [square, open], [square + 0.16, fin]];
+};
+const bottomFlap = (h, net) => h.below && onBody(h) && !inBodyRow(h, net);
+const isDust = (h, net) => bottomFlap(h, net) && h.parent.A < Math.max(...bodyOrder(net).map(p => p.A)) * 0.75;
+const snapTrack = (h, net, v, fin) => {
+  const tb = tubeKeys(h, net, fin, 90, 0.6, 0.6); if (tb) return tb.filter((k, i, a) => i === 0 || k[0] > a[i - 1][0]);
+  if (!bottomFlap(h, net)) return null;
+  if (isDust(h, net)) return [[0.62, 0], [0.72, fin]];
+  if (h.parentIsRoot) return [[0.68, 0], [0.78, 90], [0.84, 90], [0.9, 118], [0.97, fin]];      // first major flap, then pushed in with the lock
+  return [[0.74, 0], [0.86, 122], [0.9, 122], [0.97, fin]];                                      // locking flap: snaps past flat, then settles
+};
+const autoTrack = (h, net, v, fin) => {
+  const tb = tubeKeys(h, net, fin, 60, 0.58, 0.76); if (tb) return tb;
+  if (isDiagonal(h) && h.below) return [[0.02, 0], [0.12, 160], [0.76, 160], [0.92, fin]];   // glue triangles fold in first, open as the bottom locks
+  if (!bottomFlap(h, net)) return null;
+  if (isDust(h, net)) return [[0.58, 0], [0.68, fin]];
+  return [[0.64, 0], [0.74, 65], [0.78, 65], [0.92, fin]];                                       // major flaps half in while the tube is a parallelogram
+};
 const FOLD3D = {
   rte: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, rte_sw: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, ste: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
-  ste_back: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, snap: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, overshoot: snapOvershoot },
-  auto: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, overshoot: autoOvershoot, bump: autoBump, angle: h => isDiagonal(h) ? 0 : undefined },   // the glued diagonal crease lies flat in the erected box
+  ste_back: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, snap: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, track: snapTrack },
+  auto: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, track: autoTrack, angle: h => isDiagonal(h) ? 0 : undefined },   // the glued diagonal crease lies flat in the erected box
   sleeve: { upright: true, root: cartonRoot, stage: h => h.glue ? 0 : 1 },
   rsc: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
   mailer: { root: slottedRoot, stage: mailerStage },

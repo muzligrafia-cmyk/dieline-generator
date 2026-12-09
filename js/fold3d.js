@@ -185,12 +185,21 @@ const Fold3D = (() => {
     const M = new Array(net.panels.length).fill(null);
     M[T.root] = I();
     // every fold belongs to a stage; stages run one after the other (slightly overlapping)
-    const stages = [...new Set(T.order.filter(g => g !== T.root).map(g => T.stage[g]))].sort((a, b) => a - b);
+    // keyframed folds (T.track) follow their own timeline over [0, w0]; the staged folds share the rest
+    const w0 = T.trackEnd || 0, pr = w0 ? clamp((progress - w0) / (1 - w0), 0, 1) : progress;
+    const stages = [...new Set(T.order.filter(g => g !== T.root && !(T.track && T.track[g])).map(g => T.stage[g]))].sort((a, b) => a - b);
     const k = Math.max(1, stages.length), win = Math.min(0.55, 1.35 / k), step = k > 1 ? (1 - win) / (k - 1) : 0;
     for (const g of T.order) {
       if (g === T.root) continue;
-      const pnl = net.panels[g], s = stages.indexOf(T.stage[g]) * step;
-      let k = clamp((progress - s) / win, 0, 1); k = k * k * (3 - 2 * k);
+      const pnl = net.panels[g];
+      const tk = T.track && T.track[g];
+      if (tk) {   // keyframes [[time, angle], …] on the whole-animation clock, smoothed between keys
+        let a = tk[0][1];
+        for (let i = 1; i < tk.length; i++) { const [t0, a0] = tk[i - 1], [t1, a1] = tk[i]; if (progress >= t1) { a = a1; continue; } if (progress > t0) { let e = (progress - t0) / (t1 - t0); e = e * e * (3 - 2 * e); a = a0 + (a1 - a0) * e; } break; }
+        M[g] = mul(M[T.par[g]], rotAbout(pnl.axis.p, pnl.axis.u, a * D2R)); continue;
+      }
+      const s = stages.indexOf(T.stage[g]) * step;
+      let k = clamp((pr - s) / win, 0, 1); k = k * k * (3 - 2 * k);
       // overshoot: swing past the target and settle back (snap-lock flaps); bump: fold part-way and back (auto-bottom diagonals)
       const os = T.over ? T.over[g] : 0, bp = T.bump ? T.bump[g] : 0;
       const ang = (angleOf(g) * k + os * Math.pow(Math.sin(Math.PI * k), 2) * k * 1.6 + bp * Math.sin(Math.PI * k)) * D2R;
@@ -229,13 +238,18 @@ const Fold3D = (() => {
       const angleOf = g => { const base = baseAngle(g); return base === 0 || base >= 170 ? base : base + extra(g) * (1 + (rules.layer ? rules.layer(info(g), net, res.v) : 0)); };
       T.stage = T.order.map(() => 0);
       for (const g of T.order) if (g !== T.root) { const st = rules.stage ? rules.stage(info(g), net, res.v) : undefined; T.stage[g] = st === undefined ? T.depth[g] : st; }
-      T.over = T.order.map(g => g !== T.root && rules.overshoot ? (rules.overshoot(info(g), net, res.v) || 0) : 0);
-      T.bump = T.order.map(g => g !== T.root && rules.bump ? (rules.bump(info(g), net, res.v) || 0) : 0);
+      T.over = net.panels.map((_, g) => g !== T.root && rules.overshoot ? (rules.overshoot(info(g), net, res.v) || 0) : 0);
+      T.bump = net.panels.map((_, g) => g !== T.root && rules.bump ? (rules.bump(info(g), net, res.v) || 0) : 0);
       // panels folded flat stack in the order they fold: each later one sits one board thickness higher
       T.t = t; T.lift = T.order.map(() => 0);
       const flats = T.order.filter(g => g !== T.root && baseAngle(g) >= 170);
       const ranks = [...new Set(flats.map(g => T.stage[g]))].sort((a, b) => a - b);
       for (const g of flats) T.lift[g] = 1 + ranks.indexOf(T.stage[g]);
+      if (rules.track) {
+        const W = rules.trackEnd || 0.8; T.trackEnd = W;
+        T.track = net.panels.map((_, g) => { if (g === T.root) return null; const k = rules.track(info(g), net, res.v, angleOf(g)); if (!k) return null;
+          const keys = [[0, 0], ...k.map(([u, a]) => [u * W, a])]; return keys; });
+      }
       parts.push({ P, net, T, angleOf, upright: !!rules.upright, lid: rules.lid || null });
     }
     return parts;
