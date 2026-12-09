@@ -298,7 +298,7 @@ function fit() {
   const s = Math.max(b.w * (1 + 2 * pad) / cw, b.h * (1 + 2 * pad) / ch);
   vb.w = cw * s; vb.h = ch * s; vb.x = b.x + b.w / 2 - vb.w / 2; vb.y = b.y + b.h / 2 - vb.h / 2; setVB();
 }
-function regen() { res = build(state); draw(); }
+function regen() { res = build(state); draw(); Viewer3D.update(res); upd3dBtn(); }
 function draw() {
   if (!res) return;
   let h = `<defs><pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="${col.c.glue.hex}" fill-opacity=".25"/><line x1="0" y1="0" x2="0" y2="4" stroke="${col.c.glue.hex}" stroke-width="1.6"/></pattern></defs>`;
@@ -437,6 +437,16 @@ svg.addEventListener('wheel', e => { e.preventDefault(); if (annKey) annEdit.blu
 $('#zIn').onclick = () => zoomAt(1 / 1.3, svg.clientWidth / 2, svg.clientHeight / 2);
 $('#zOut').onclick = () => zoomAt(1.3, svg.clientWidth / 2, svg.clientHeight / 2);
 $('#zFit').onclick = fit;
+// 3D view
+const b3d = $('#z3d');
+function upd3dBtn() { const ok = Viewer3D.supported(state.tplId); b3d.classList.toggle('on', Viewer3D.active); b3d.title = ok ? (Viewer3D.active ? 'Back to the flat dieline' : 'Fold it in 3D') : '3D is not available for this template yet'; b3d.classList.toggle('dim', !ok && !Viewer3D.active); }
+b3d.onclick = () => {
+  const on = !Viewer3D.active;
+  if (on && !Viewer3D.supported(state.tplId)) { toast('3D is not available for this template yet'); return; }
+  if (!Viewer3D.show(on, res)) { toast('The 3D view could not start'); return; }
+  document.body.classList.toggle('mode3d', on); upd3dBtn();
+  if (on) Viewer3D.playFromStart();
+};
 window.addEventListener('resize', () => { vb.h = vb.w * svg.clientHeight / svg.clientWidth; setVB(); });
 
 // ---------- modal ----------

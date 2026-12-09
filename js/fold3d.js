@@ -1,0 +1,214 @@
+// ============================================================
+//  FOLD 3D — turns a flat dieline part into foldable panels
+//  1. flattens the cut outline and the crease lines into straight segments
+//  2. splits the blank into panels wherever creases cross it
+//  3. finds the hinges (creases with a panel on each side) and builds a fold tree
+//  4. computes where every panel sits for any fold progress 0…1
+//  No browser or three.js needed here, so it can be tested in Node.
+//  Net coordinates: x right, y down (as drawn); z = x × y points away from the
+//  printed side, so folding towards +z keeps the printed side outside.
+// ============================================================
+const Fold3D = (() => {
+  const EPS = 1e-6, KEY = p => Math.round(p.x * 500) + ',' + Math.round(p.y * 500);
+
+  // --- path → polylines ---
+  function flatten(path, maxSeg = 2) {
+    const subs = []; let cur = null, last = null;
+    for (const o of path.ops) {
+      if (o[0] === 'M') { cur = [{ x: o[1], y: o[2] }]; subs.push(cur); last = cur[0]; }
+      else if (o[0] === 'L') { last = { x: o[1], y: o[2] }; cur.push(last); }
+      else if (o[0] === 'C') {
+        const p0 = last, p1 = { x: o[1], y: o[2] }, p2 = { x: o[3], y: o[4] }, p3 = { x: o[5], y: o[6] };
+        const L = Math.hypot(p1.x - p0.x, p1.y - p0.y) + Math.hypot(p2.x - p1.x, p2.y - p1.y) + Math.hypot(p3.x - p2.x, p3.y - p2.y);
+        const n = Math.max(2, Math.min(24, Math.ceil(L / maxSeg)));
+        for (let i = 1; i <= n; i++) {
+          const t = i / n, u = 1 - t;
+          cur.push({ x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x, y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y });
+        }
+        last = p3;
+      } else if (o[0] === 'Z') { if (cur && cur.length > 2 && KEY(cur[0]) !== KEY(cur[cur.length - 1])) cur.push({ ...cur[0] }); cur.closed = true; }
+    }
+    return subs.map(s => s.filter((p, i) => i === 0 || KEY(p) !== KEY(s[i - 1])));
+  }
+  const area = ps => { let a = 0; for (let i = 0; i < ps.length; i++) { const p = ps[i], q = ps[(i + 1) % ps.length]; a += p.x * q.y - q.x * p.y; } return a / 2; };
+  const cen = ps => { let a = 0, x = 0, y = 0; for (let i = 0; i < ps.length; i++) { const p = ps[i], q = ps[(i + 1) % ps.length], c = p.x * q.y - q.x * p.y; a += c; x += (p.x + q.x) * c; y += (p.y + q.y) * c; } return Math.abs(a) < 1e-9 ? ps[0] : { x: x / (3 * a), y: y / (3 * a) }; };
+  const inside = (p, ps) => { let s = false; for (let i = 0, j = ps.length - 1; i < ps.length; j = i++) { const a = ps[i], b = ps[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) s = !s; } return s; };
+  function nearestOnSeg(p, a, b) { const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1, t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / L2, 0, 1); return { x: a.x + dx * t, y: a.y + dy * t, t }; }
+
+  // --- split one part into panels and hinges ---
+  function analyse(P) {
+    const outlines = flatten(P.outline).filter(s => s.length > 2);
+    if (!outlines.length) return null;
+    const outer = outlines.reduce((a, b) => Math.abs(area(b)) > Math.abs(area(a)) ? b : a);
+    const cutSegs = [];
+    for (let i = 0; i < outer.length - 1; i++) cutSegs.push([outer[i], outer[i + 1]]);
+    if (KEY(outer[0]) !== KEY(outer[outer.length - 1])) cutSegs.push([outer[outer.length - 1], outer[0]]);
+    // creases (straight pieces); snap loose ends onto the outline / other creases
+    let scoreSegs = [];
+    P.score.forEach((s, si) => flatten(s, 1.5).forEach(pl => { for (let i = 0; i < pl.length - 1; i++) scoreSegs.push({ a: { ...pl[i] }, b: { ...pl[i + 1] }, id: si }); }));
+    scoreSegs = scoreSegs.filter(s => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) > 0.05);
+    const snapTargets = () => [...cutSegs, ...scoreSegs.map(s => [s.a, s.b])];
+    for (const s of scoreSegs) for (const end of ['a', 'b']) {
+      const p = s[end]; let best = null, bd = 0.9;
+      for (const [a, b] of snapTargets()) { if ((a === s.a && b === s.b)) continue; const q = nearestOnSeg(p, a, b), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd && d > 1e-9) { bd = d; best = q; } }
+      if (best) { p.x = best.x; p.y = best.y; }
+    }
+    // creases that stop just short of the outline (tuck shoulders, lock slits): extend them to the edge
+    const cutList = [...cutSegs, ...P.cut.flatMap(c => flatten(c).flatMap(pl => pl.slice(0, -1).map((q, i) => [q, pl[i + 1]])))];
+    const touches = p => [...cutList, ...scoreSegs.map(s => [s.a, s.b])].some(([a, b]) => { const q = nearestOnSeg(p, a, b); return Math.hypot(q.x - p.x, q.y - p.y) < 0.05 && !(a === p || b === p); });
+    for (const s of scoreSegs) for (const [end, other] of [['a', 'b'], ['b', 'a']]) {
+      const p = s[end], o = s[other]; if (touches(p)) continue;
+      const dx = p.x - o.x, dy = p.y - o.y, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
+      let bt = 12;
+      for (const [a, b] of cutList) {
+        const sx = b.x - a.x, sy = b.y - a.y, den = ux * sy - uy * sx; if (Math.abs(den) < 1e-12) continue;
+        const qx = a.x - p.x, qy = a.y - p.y, t = (qx * sy - qy * sx) / den, u = (qx * uy - qy * ux) / den;
+        if (t > 1e-6 && t < bt && u >= -1e-6 && u <= 1 + 1e-6) bt = t;
+      }
+      if (bt < 12) { p.x += ux * bt; p.y += uy * bt; }
+    }
+    // all segments, split at every crossing
+    const segs = cutList.map(([a, b]) => ({ a, b, kind: 'cut' })).concat(scoreSegs.map(s => ({ a: s.a, b: s.b, kind: 'score', id: s.id })));
+    const cuts = segs.map(() => [0, 1]);
+    for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+      if (segs[i].kind === 'cut' && segs[j].kind === 'cut') continue;
+      const A = segs[i], B = segs[j], rx = A.b.x - A.a.x, ry = A.b.y - A.a.y, sx = B.b.x - B.a.x, sy = B.b.y - B.a.y, den = rx * sy - ry * sx;
+      if (Math.abs(den) < 1e-12) continue;
+      const qx = B.a.x - A.a.x, qy = B.a.y - A.a.y, t = (qx * sy - qy * sx) / den, u = (qx * ry - qy * rx) / den, tl = 1e-4;
+      if (t < -tl || t > 1 + tl || u < -tl || u > 1 + tl) continue;
+      cuts[i].push(clamp(t, 0, 1)); cuts[j].push(clamp(u, 0, 1));
+    }
+    const V = new Map(), vid = p => { const k = KEY(p); if (!V.has(k)) V.set(k, { id: V.size, x: p.x, y: p.y, out: [] }); return V.get(k); };
+    const edges = [];
+    segs.forEach((s, i) => {
+      const ts = [...new Set(cuts[i].map(t => Math.round(t * 1e6) / 1e6))].sort((a, b) => a - b);
+      for (let k = 0; k < ts.length - 1; k++) {
+        const p = { x: s.a.x + (s.b.x - s.a.x) * ts[k], y: s.a.y + (s.b.y - s.a.y) * ts[k] }, q = { x: s.a.x + (s.b.x - s.a.x) * ts[k + 1], y: s.a.y + (s.b.y - s.a.y) * ts[k + 1] };
+        const u = vid(p), v = vid(q); if (u === v) continue;
+        if (edges.some(e => (e.u === u && e.v === v) || (e.u === v && e.v === u))) continue;
+        edges.push({ u, v, kind: s.kind, id: s.id });
+      }
+    });
+    // half-edge face tracing
+    const H = [];
+    edges.forEach((e, i) => { const h1 = { from: e.u, to: e.v, e: i }, h2 = { from: e.v, to: e.u, e: i }; h1.twin = h2; h2.twin = h1; H.push(h1, h2); e.u.out.push(h1); e.v.out.push(h2); });
+    for (const v of V.values()) v.out.sort((a, b) => Math.atan2(a.to.y - v.y, a.to.x - v.x) - Math.atan2(b.to.y - v.y, b.to.x - v.x));
+    const faces = [];
+    for (const h of H) {
+      if (h.face !== undefined) continue;
+      const loop = [], fi = faces.length; let g = h, guard = 0;
+      while (g.face === undefined && guard++ < 20000) {
+        g.face = fi; loop.push(g);
+        const v = g.to, outs = v.out, k = outs.indexOf(g.twin);
+        g = outs[(k - 1 + outs.length) % outs.length];
+      }
+      faces.push({ hs: loop, pts: loop.map(x => ({ x: x.from.x, y: x.from.y })) });
+    }
+    faces.forEach(f => { f.area = area(f.pts); });
+    // interior faces share one orientation; the outer boundary has the other sign
+    const sign = Math.sign(area(outer.map(p => p))) || 1, total = Math.abs(area(outer));
+    const panels = faces.filter(f => Math.sign(f.area) !== 0 && Math.abs(f.area) > 0.5 && !(Math.abs(Math.abs(f.area) - total) < 0.5 && f.hs.every(h => edges[h.e].kind === 'cut')));
+    // keep the orientation that the panels actually have (the outer face is the odd one out)
+    const s0 = panels.reduce((s, f) => s + Math.sign(f.area), 0) >= 0 ? 1 : -1;
+    const good = panels.filter(f => Math.sign(f.area) === s0);
+    good.forEach((f, i) => { f.idx = i; f.c = cen(f.pts); f.A = Math.abs(f.area); });
+    // holes (windows, hand holes) go into the panel that contains them
+    for (const ip of P.inner) for (const pl of flatten(ip)) { if (pl.length < 3) continue; const c = cen(pl), f = good.find(g => inside(c, g.pts)); if (f) (f.holes = f.holes || []).push(pl); }
+    // hinges
+    const hinge = new Map();
+    for (const f of good) for (const h of f.hs) {
+      const e = edges[h.e]; if (e.kind !== 'score') continue;
+      const g = good.find(x => x.hs.includes(h.twin)); if (!g || g === f) continue;
+      const k = f.idx < g.idx ? f.idx + '-' + g.idx : g.idx + '-' + f.idx;
+      if (!hinge.has(k)) hinge.set(k, { f1: Math.min(f.idx, g.idx), f2: Math.max(f.idx, g.idx), pts: [] });
+      hinge.get(k).pts.push({ x: h.from.x, y: h.from.y }, { x: h.to.x, y: h.to.y });
+    }
+    const hinges = [...hinge.values()].map(h => {
+      // the hinge axis = the longest span of its crease pieces
+      let a = h.pts[0], b = h.pts[1], best = -1;
+      for (const p of h.pts) for (const q of h.pts) { const d = Math.hypot(p.x - q.x, p.y - q.y); if (d > best) { best = d; a = p; b = q; } }
+      return { f1: h.f1, f2: h.f2, a, b, len: best };
+    }).filter(h => h.len > 0.3);
+    return { panels: good, hinges, outer };
+  }
+
+  // --- fold tree ---
+  function tree(net, rootIdx) {
+    const { panels, hinges } = net, n = panels.length;
+    const root = rootIdx ?? panels.reduce((a, b) => b.A > a.A ? b : a).idx;
+    const par = new Array(n).fill(-1), depth = new Array(n).fill(-1), via = new Array(n).fill(null), order = [root];
+    depth[root] = 0;
+    for (let qi = 0; qi < order.length; qi++) {
+      const f = order[qi];
+      // longer hinges first so walls attach before small flaps
+      const hs = hinges.filter(h => h.f1 === f || h.f2 === f).sort((a, b) => b.len - a.len);
+      for (const h of hs) { const g = h.f1 === f ? h.f2 : h.f1; if (depth[g] >= 0) continue; depth[g] = depth[f] + 1; par[g] = f; via[g] = h; order.push(g); }
+    }
+    // orient each hinge axis so that a positive angle swings the child to +z
+    for (const g of order) {
+      const h = via[g]; if (!h) continue;
+      let ux = h.b.x - h.a.x, uy = h.b.y - h.a.y; const L = Math.hypot(ux, uy); ux /= L; uy /= L;
+      const c = panels[g].c, vx = c.x - h.a.x, vy = c.y - h.a.y;
+      if (ux * vy - uy * vx < 0) { ux = -ux; uy = -uy; }
+      panels[g].axis = { p: h.a, u: [ux, uy, 0] };
+    }
+    const maxD = Math.max(...depth);
+    return { root, par, depth, order, maxD, reachable: order.length, total: n };
+  }
+
+  // --- 3×4 matrices (rotation + translation) ---
+  const I = () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+  function mul(A, B) {   // A·B
+    const r = new Array(12);
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) r[i * 4 + j] = A[i * 4] * B[j] + A[i * 4 + 1] * B[4 + j] + A[i * 4 + 2] * B[8 + j];
+      r[i * 4 + 3] = A[i * 4] * B[3] + A[i * 4 + 1] * B[7] + A[i * 4 + 2] * B[11] + A[i * 4 + 3];
+    }
+    return r;
+  }
+  function rotAbout(p, u, th) {   // rotation by th around the line through p with direction u
+    const [x, y, z] = u, c = Math.cos(th), s = Math.sin(th), C = 1 - c;
+    const R = [c + x * x * C, x * y * C - z * s, x * z * C + y * s, 0, y * x * C + z * s, c + y * y * C, y * z * C - x * s, 0, z * x * C - y * s, z * y * C + x * s, c + z * z * C, 0];
+    const px = p.x, py = p.y, pz = 0;
+    R[3] = px - (R[0] * px + R[1] * py + R[2] * pz); R[7] = py - (R[4] * px + R[5] * py + R[6] * pz); R[11] = pz - (R[8] * px + R[9] * py + R[10] * pz);
+    return R;
+  }
+  const apply = (M, p) => [M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3], M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7], M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11]];
+
+  // fold every panel: progress 0…1, target angle per panel (degrees), staggered by depth
+  function pose(net, T, progress, angleOf) {
+    const M = new Array(net.panels.length).fill(null);
+    M[T.root] = I();
+    const D = Math.max(1, T.maxD), win = 0.45, step = (1 - win) / Math.max(1, D - 1);
+    for (const g of T.order) {
+      if (g === T.root) continue;
+      const pnl = net.panels[g], d = T.depth[g], s = D === 1 ? 0 : (d - 1) * step;
+      let k = clamp((progress - s) / win, 0, 1); k = k * k * (3 - 2 * k);
+      const ang = angleOf(g) * D2R * k;
+      M[g] = mul(M[T.par[g]], rotAbout(pnl.axis.p, pnl.axis.u, ang));
+    }
+    return M;
+  }
+
+  // ready-to-use model for one built dieline: every part analysed, tree + angle rules attached
+  function model(res, rules = {}) {
+    const parts = [];
+    for (const P of res.parts) {
+      const net = analyse(P); if (!net || !net.panels.length) continue;
+      const rootIdx = rules.root ? rules.root(net, res.v) : undefined;
+      const T = tree(net, rootIdx);
+      // small flaps that end up glued against another panel get a touch more angle (≈ one board thickness),
+      // so they sit on the inside surface instead of poking through it
+      const t = Math.max(0.1, +res.t || 0.3), isLeaf = g => !T.par.some((p, i) => p === g && i !== g);
+      const extra = g => {
+        const pn = net.panels[g], par = net.panels[T.par[g]]; if (!isLeaf(g) || pn.A >= par.A) return 0;
+        const { p, u } = pn.axis; let ext = 0; for (const q of pn.pts) ext = Math.max(ext, Math.abs((q.x - p.x) * u[1] - (q.y - p.y) * u[0]));
+        return ext > 0 ? Math.atan(1.2 * t / ext) / D2R : 0;
+      };
+      const angleOf = g => { const pn = net.panels[g], h = { child: pn, parent: net.panels[T.par[g]], axis: pn.axis, depth: T.depth[g] }; const a = rules.angle ? rules.angle(h, net, res.v) : undefined; const base = a === undefined ? 90 : a; return base === 0 ? 0 : base + extra(g); };
+      parts.push({ P, net, T, angleOf });
+    }
+    return parts;
+  }
+  return { flatten, analyse, tree, pose, apply, model, area, cen };
+})();

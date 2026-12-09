@@ -2,7 +2,7 @@
 // Usage:  node tests/run-tests.js          (add --pdf to also write PDFs to tests/out/)
 const fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..');
-const order = ['geometry', 'boxes', 'envelopes', 'cards-tags', 'geometric-shapes', 'paper-bags', 'lids-pillows-trays', 'templates', 'export'];
+const order = ['geometry', 'boxes', 'envelopes', 'cards-tags', 'geometric-shapes', 'paper-bags', 'lids-pillows-trays', 'templates', 'export', 'fold3d'];
 const src = order.map(n => fs.readFileSync(path.join(root, 'js', n + '.js'), 'utf8')).join('\n');
 const writePDF = process.argv.includes('--pdf');
 eval(src + `
@@ -48,6 +48,17 @@ for (const [id, vals] of cases) {
   if (writePDF) fs.writeFileSync(path.join(__dirname, 'out', String(n).padStart(3, '0') + '_' + id + '.pdf'), makePDF(r, col, id));
   n++;
 }
-console.log(TPL.length + ' templates, ' + n + ' cases run, ' + bad + ' problems');
+// 3D: every template with a fold model must split into panels that all hang together and fold to a finite shape
+let n3 = 0;
+for (const id of Object.keys(FOLD3D)) {
+  const t = TPLMAP[id], r = build({ tplId: id, t: t.t, dimsMode: 'inside', values: {} });
+  for (const m of Fold3D.model(r, FOLD3D[id])) {
+    n3++;
+    const M = Fold3D.pose(m.net, m.T, 1, m.angleOf);
+    const lost = m.T.reachable < m.T.total, nan = M.some((A, i) => A && m.net.panels[i].pts.some(q => Fold3D.apply(A, [q.x, q.y, 0]).some(v => !isFinite(v))));
+    if (lost || nan || m.net.panels.length < 2) { console.log('3D PROBLEM', id, m.P.name, lost ? 'loose panels' : '', nan ? 'NaN' : '', 'panels ' + m.net.panels.length); bad++; }
+  }
+}
+console.log(TPL.length + ' templates, ' + n + ' cases run, ' + n3 + ' 3D models checked, ' + bad + ' problems');
 process.exitCode = bad ? 1 : 0;
 `);
