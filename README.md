@@ -28,6 +28,16 @@ The material thickness is built into the formulas (a panel between two 90° fold
 3. Pick a template on the left. Change values on the right, or click a measurement on the dieline itself.
 4. Click **Export PDF** or **Export SVG**.
 
+### 3D view and assembly
+
+Click **3D** at the bottom right of the preview. It's available for the folding cartons, the sleeve and the trays so far.
+
+- **Fold:** plays the assembly from the flat sheet to the finished box. The slider lets you scrub to any point, and **Flat** / **Folded** jump to either end.
+- **Camera:** drag to rotate, scroll to zoom, right-drag to pan. **Reset view** reframes it.
+- **Board colour:** white, kraft, grey or black.
+- **Live updates:** change any value on the right and the 3D model updates immediately.
+- **How it works:** the app splits the dieline into panels along its crease lines and folds each crease. Most folds are 90°. The auto bottom's glued diagonals stay flat, and the nestable tray's walls lean out by the flare angle.
+
 ### Saving template bases to a folder
 
 Settings → **Template bases** → **Choose templates folder…**
@@ -58,6 +68,9 @@ If the app ever refuses to start, open `index.html?reset`. That clears its setti
 | `js/geometric-shapes.js` | 3D solids: a general polyhedron unfolder plus curved shapes |
 | `js/templates.js` | Every template's settings list, the box codes and the code key |
 | `js/export.js` | Line colours, SVG and PDF export |
+| `js/fold3d.js` | Splits a dieline into panels at the creases and folds them (no 3D library needed, testable in Node) |
+| `js/viewer3d.js` | The 3D view and assembly controls |
+| `js/vendor/three.min.js` | three.js, bundled so 3D works offline (see `js/vendor/README.md`) |
 | `js/template-folder.js` | Saving template bases to a folder, export and import |
 | `js/app.js` | The interface |
 | `tests/run-tests.js` | Generates every template and checks for broken geometry |
@@ -66,6 +79,6 @@ If the app ever refuses to start, open `index.html?reset`. That clears its setti
 ## Checking changes
 
 ```
-node tests/run-tests.js          # 223 cases, should end with "0 problems"
+node tests/run-tests.js          # 223 cases + 10 3D models, should end with "0 problems"
 node tests/run-tests.js --pdf    # also writes every case as a PDF into tests/out/
 ```

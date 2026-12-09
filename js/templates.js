@@ -519,3 +519,17 @@ function build(state) {
   const warns = warn.map(w => typeof w === 'string' ? { msg: w, keys: [] } : w);
   return { tpl, t, v, autoVals, parts: res.parts, info: res.info, warn: warns, bounds, ann };
 }
+
+// ---- 3D folding: which templates can be shown in 3D, and any fold angles that are not 90° ----
+// angle(h, net, v) gets the hinge (h.child / h.parent panels, h.axis.u = hinge direction, h.depth)
+// and returns degrees, or undefined for the default 90°.
+const isDiagonal = h => Math.abs(h.axis.u[0]) > 0.05 && Math.abs(h.axis.u[1]) > 0.05;
+const FOLD3D = {
+  rte: {}, rte_sw: {}, ste: {}, ste_back: {}, snap: {},
+  auto: { angle: h => isDiagonal(h) ? 0 : undefined },             // the glued diagonal crease lies flat in the erected box
+  sleeve: {}, tray: {}, foldtray: {},
+  nest_tray: { angle: (h, net, v) => {                             // walls lean out; corner flaps follow the leaning wall
+    const a = clamp(v.ang, 0, 40) * D2R;
+    return h.depth === 1 ? 90 - v.ang : Math.acos(Math.sin(a) ** 2) / D2R;
+  } },
+};
