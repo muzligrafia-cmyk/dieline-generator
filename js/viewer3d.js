@@ -108,7 +108,7 @@ const Viewer3D = (() => {
     const ease = k => k * k * (3 - 2 * k), a = ease(clamp(q / 0.55, 0, 1)), b = ease(clamp((q - 0.55) / 0.45, 0, 1));
     const pos = a < 1 ? c0.clone().lerp(hover, a) : hover.clone().lerp(final, b);
     if (a < 1) pos.y += Math.sin(a * Math.PI) * h * 0.6;
-    const rot = new THREE.Matrix4().makeRotationX(part.lid.flip ? Math.PI * a : 0);
+    const rot = part.lid.flip === 'x' ? new THREE.Matrix4().makeRotationX(Math.PI * a) : new THREE.Matrix4().makeRotationZ(part.lid.flip ? Math.PI * a : 0);   // flip along the long axis so asymmetric lids (coffin) still match
     return new THREE.Matrix4().makeTranslation(pos.x, pos.y, pos.z).multiply(rot).multiply(new THREE.Matrix4().makeTranslation(-c0.x, -c0.y, -c0.z));
   }
   function pose() {

@@ -529,23 +529,26 @@ function build(state) {
 const isDiagonal = h => Math.abs(h.axis.u[0]) > 0.05 && Math.abs(h.axis.u[1]) > 0.05;
 // Tuck-end cartons and the sleeve: glue flap in first, then the body tube, then each end:
 // small flaps (dust flaps, snap-lock side flaps) → bigger flaps → tuck pre-bent → lid closes. Bottom end before top end.
+// a crease of the body tube: vertical, and the panel lies in the same row as the base panel
+const rootPanel = net => net.panels.find(p => !p.axis) || net.panels[0];
+const inBodyRow = (h, net) => { const r = rootPanel(net), ys = r.pts.map(q => q.y), lo = Math.min(...ys) - 0.5, hi = Math.max(...ys) + 0.5; return h.vertical && h.child.c.y > lo && h.child.c.y < hi; };
 const onBody = h => h.parentIsRoot || (h.parent.axis && Math.abs(h.parent.axis.u[0]) < 0.05);
 // size rank of a flap among the flaps on the same end of the body (0 = smallest); returns [rank, number of ranks]
 const endFlapRank = (h, net) => {
-  const flaps = net.panels.map((p, i) => p.axis && i !== h.g ? h.info(i) : null).filter(o => o && !o.vertical && o.leaf && o.below === h.below && onBody(o));
+  const flaps = net.panels.map((p, i) => p.axis && i !== h.g ? h.info(i) : null).filter(o => o && !inBodyRow(o, net) && o.leaf && o.below === h.below && onBody(o));
   const sizes = [...new Set(flaps.map(o => Math.round(o.child.A / 50)).concat(Math.round(h.child.A / 50)))].sort((x, y) => x - y);
   return [sizes.indexOf(Math.round(h.child.A / 50)), sizes.length];
 };
 const cartonStage = (h, net) => {
-  if (h.vertical && h.glue) return 0;                              // side-seam glue flap
-  if (h.vertical) return 1;                                         // body panels form the tube
+  if (inBodyRow(h, net) && h.glue) return 0;                       // side-seam glue flap
+  if (inBodyRow(h, net)) return 1;                                  // body panels form the tube
   const end = h.below ? 2 : 12;                                     // bottom end first, then the top end
   if (onBody(h) && h.leaf) return end + 0.4 * endFlapRank(h, net)[0];   // flaps on the body: smaller ones first (dust flaps, then snap-lock flaps)
   if (onBody(h)) return end + 2;                                    // lid / closing panel carrying the tuck flap
   return end + 1.5;                                                 // tuck flap: bent in just before the lid closes
 };
 // flaps folded earlier sit further inside, under the ones folded after them
-const cartonLayer = (h, net) => { if (h.vertical || !h.leaf || !onBody(h)) return 0; const [r, n] = endFlapRank(h, net); return n - 1 - r; };
+const cartonLayer = (h, net) => { if (inBodyRow(h, net) || !h.leaf || !onBody(h)) return 0; const [r, n] = endFlapRank(h, net); return n - 1 - r; };
 // Trays: corner flaps / ears in first, then the walls that carry them, then the other walls, then fold-over walls
 const trayStage = h => {
   if (h.parentIsRoot) return h.kids.some(k => Math.abs(k.axis.u[0] * h.axis.u[0] + k.axis.u[1] * h.axis.u[1]) < 0.7) ? 1 : 2;
@@ -566,7 +569,7 @@ const mailerStage = (h, net) => {
   return 3;                                                         // fold-over strips and inner walls
 };
 // polygon tubes: neighbouring wall panels meet at the polygon's outside angle (360° / sides)
-const polyTubeAngle = (h, net, v) => h.vertical ? 360 / Math.round(v.n) : undefined;
+const polyTubeAngle = (h, net, v) => inBodyRow(h, net) ? 360 / Math.round(v.n) : undefined;
 // polygon trays (coffin, polygonal tray): a corner flap turns by the outside angle of the corner it sits on
 const polyFlapAngle = (h, net) => {
   if (h.parentIsRoot || !h.perpToParent) return undefined;
@@ -605,18 +608,30 @@ const polyEnvStage = (h, net) => { const r = net.panels.find(p => !p.axis) || ne
 // cards: inner / left panels first, outer / right ones after
 const leftFirst = h => h.child.c.x + h.child.c.y * 1e-3;
 const rightFirst = h => -h.child.c.x;
+// snap-lock: the bottom flaps push in past flat, then come back and lock; auto bottom: the flaps swing past while
+// the glued diagonal half-folds and opens again, so the bottom wiggles itself into place
+const snapOvershoot = (h, net) => h.below && !inBodyRow(h, net) && onBody(h) ? 35 : 0;
+const autoOvershoot = (h, net) => h.below && !inBodyRow(h, net) && onBody(h) && !h.leaf ? 25 : 0;
+const autoBump = h => isDiagonal(h) && h.below ? 70 : 0;
+// double-wall box: the floor tabs at the end of the inner walls turn inwards onto the floor
+const dwAngle = h => h.depth >= 4 && !h.perpToParent ? -90 : undefined;
+// polygon box with lid: stands on its polygon (bottom of the base, top of the lid); the tuck flaps on the polygon
+// stand up first, the glue flap bends, then the side panels rise and close the tube around them
+const polyRoot = net => net.panels.reduce((a, b) => { const n = p => net.hinges.filter(h => h.f1 === p.idx || h.f2 === p.idx).length; return n(b) > n(a) || (n(b) === n(a) && b.A > a.A) ? b : a; }).idx;
+const polyBoxStage = h => h.parentIsRoot ? (h.leaf ? 0 : 1) : h.glue ? 0.5 : 1;
+const polyBoxAngle = (h, net, v) => h.parentIsRoot ? 90 : 360 / Math.round(v.n);
 const FOLD3D = {
   rte: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, rte_sw: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, ste: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
-  ste_back: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, snap: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
-  auto: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, angle: h => isDiagonal(h) ? 0 : undefined },   // the glued diagonal crease lies flat in the erected box
+  ste_back: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, snap: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, overshoot: snapOvershoot },
+  auto: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, overshoot: autoOvershoot, bump: autoBump, angle: h => isDiagonal(h) ? 0 : undefined },   // the glued diagonal crease lies flat in the erected box
   sleeve: { upright: true, root: cartonRoot, stage: h => h.glue ? 0 : 1 },
   rsc: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
   mailer: { root: slottedRoot, stage: mailerStage },
   lid_tray: { parts: { Base: { stage: trayStage }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_tube: { parts: { Base: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, Lid: { stage: trayStage, lid: { flip: true } } } },
-  lid_dw: { parts: { Base: { stage: trayStage }, Lid: { stage: trayStage, lid: { flip: true } } } },
-  lid_poly: { parts: { Base: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, angle: polyTubeAngle },
-                       Lid: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, angle: polyTubeAngle, lid: { flip: false } } } },
+  lid_dw: { parts: { Base: { stage: trayStage, angle: dwAngle }, Lid: { stage: trayStage, angle: dwAngle, lid: { flip: true } } } },
+  lid_poly: { parts: { Base: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0 },
+                       Lid: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0, lid: { flip: true } } } },
   lid_coffin: { parts: { Base: { stage: trayStage, angle: polyFlapAngle }, Lid: { stage: trayStage, angle: polyFlapAngle, lid: { flip: true } } } },
   polytray: { stage: trayStage, angle: polyFlapAngle },
   env4: { parts: { Envelope: { stage: env4Stage, angle: env4Angle, layer: env4Layer }, Liner: { angle: () => 0 } } },

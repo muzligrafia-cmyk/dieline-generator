@@ -82,7 +82,8 @@ const Fold3D = (() => {
     const V = new Map(), vid = p => { const k = KEY(p); if (!V.has(k)) V.set(k, { id: V.size, x: p.x, y: p.y, out: [] }); return V.get(k); };
     const edges = [];
     segs.forEach((s, i) => {
-      const ts = [...new Set(cuts[i].map(t => Math.round(t * 1e6) / 1e6))].sort((a, b) => a - b);
+      const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) || 1, tol = 1e-4 / L;   // merge split points closer than 0.1 µm, whatever the edge length
+      const ts = cuts[i].slice().sort((a, b) => a - b).filter((t, k, arr) => k === 0 || t - arr[k - 1] > tol);
       for (let k = 0; k < ts.length - 1; k++) {
         const p = { x: s.a.x + (s.b.x - s.a.x) * ts[k], y: s.a.y + (s.b.y - s.a.y) * ts[k] }, q = { x: s.a.x + (s.b.x - s.a.x) * ts[k + 1], y: s.a.y + (s.b.y - s.a.y) * ts[k + 1] };
         const u = vid(p), v = vid(q); if (u === v) continue;
@@ -190,7 +191,9 @@ const Fold3D = (() => {
       if (g === T.root) continue;
       const pnl = net.panels[g], s = stages.indexOf(T.stage[g]) * step;
       let k = clamp((progress - s) / win, 0, 1); k = k * k * (3 - 2 * k);
-      const ang = angleOf(g) * D2R * k;
+      // overshoot: swing past the target and settle back (snap-lock flaps); bump: fold part-way and back (auto-bottom diagonals)
+      const os = T.over ? T.over[g] : 0, bp = T.bump ? T.bump[g] : 0;
+      const ang = (angleOf(g) * k + os * Math.pow(Math.sin(Math.PI * k), 2) * k * 1.6 + bp * Math.sin(Math.PI * k)) * D2R;
       // flat (180°) folds: lift the panel by whole board thicknesses so stacked layers don't pass through each other
       const lift = (T.lift && T.lift[g]) ? T.lift[g] * (T.t || 0.3) * k : 0;
       M[g] = mul(M[T.par[g]], lift ? mul([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, lift], rotAbout(pnl.axis.p, pnl.axis.u, ang)) : rotAbout(pnl.axis.p, pnl.axis.u, ang));
@@ -226,6 +229,8 @@ const Fold3D = (() => {
       const angleOf = g => { const base = baseAngle(g); return base === 0 || base >= 170 ? base : base + extra(g) * (1 + (rules.layer ? rules.layer(info(g), net, res.v) : 0)); };
       T.stage = T.order.map(() => 0);
       for (const g of T.order) if (g !== T.root) { const st = rules.stage ? rules.stage(info(g), net, res.v) : undefined; T.stage[g] = st === undefined ? T.depth[g] : st; }
+      T.over = T.order.map(g => g !== T.root && rules.overshoot ? (rules.overshoot(info(g), net, res.v) || 0) : 0);
+      T.bump = T.order.map(g => g !== T.root && rules.bump ? (rules.bump(info(g), net, res.v) || 0) : 0);
       // panels folded flat stack in the order they fold: each later one sits one board thickness higher
       T.t = t; T.lift = T.order.map(() => 0);
       const flats = T.order.filter(g => g !== T.root && baseAngle(g) >= 170);
