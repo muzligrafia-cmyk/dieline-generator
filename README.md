@@ -37,6 +37,11 @@ Click **3D** at the bottom right of the preview. It's available for the folding 
 - **Board colour:** white, kraft, grey or black.
 - **Live updates:** change any value on the right and the 3D model updates immediately.
 - **How it works:** the app splits the dieline into panels along its crease lines and folds each crease. Most folds are 90°. The auto bottom's glued diagonals stay flat, and the nestable tray's walls lean out by the flare angle.
+- **Assembly order:**
+  - **Cartons and sleeve:** the glue flap goes in first, then the body forms the tube, then each end closes, bottom first. At each end the smallest flaps go first (dust flaps, then the snap-lock flaps); the tuck flap bends in, then the lid closes.
+  - **Trays:** corner flaps and ears go in first, then the walls carrying them, then the other walls, then any fold-over walls.
+- **Inside flaps:** glue flaps, dust flaps, tuck flaps and corner flaps end up on the inside. Flaps folded earlier sit under the ones folded after them.
+- **Orientation:** cartons and the sleeve stand upright; trays sit flat.
 
 ### Saving template bases to a folder
 
