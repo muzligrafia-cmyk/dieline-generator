@@ -30,7 +30,7 @@ for (const k in HOUSE) if (!col.c[k]) col.c[k] = JSON.parse(JSON.stringify(HOUSE
 if (!col.v2) { for (const k of ['outer', 'inner']) if (col.c[k].hex.toLowerCase() === '#00ff00') col.c[k].hex = '#003087'; col.v2 = true; saveColEarly(); }
 function saveColEarly() { LS.set('dlg.colours', col); }
 // UI preferences: theme + show codes
-let ui = Object.assign({ theme: 'light', codes: true, listMode: 'dropdown', cat: 'all', collapsed: {} }, LS.get('dlg.ui', {}));
+let ui = Object.assign({ theme: 'light', codes: true, autoplay3d: false, listMode: 'dropdown', cat: 'all', collapsed: {} }, LS.get('dlg.ui', {}));
 const applyTheme = () => document.documentElement.setAttribute('data-theme', ui.theme === 'dark' ? 'dark' : 'light');
 applyTheme();
 function saveUI() { LS.set('dlg.ui', ui); }
@@ -445,7 +445,7 @@ b3d.onclick = () => {
   if (on && !Viewer3D.supported(state.tplId)) { toast('3D is not available for this template yet'); return; }
   if (!Viewer3D.show(on, res)) { toast('The 3D view could not start'); return; }
   document.body.classList.toggle('mode3d', on); upd3dBtn();
-  if (on) Viewer3D.playFromStart();
+  if (on && ui.autoplay3d) Viewer3D.playFromStart();
 };
 window.addEventListener('resize', () => { vb.h = vb.w * svg.clientHeight / svg.clientWidth; setVB(); });
 
@@ -507,6 +507,11 @@ function renderSettings() {
   lr.innerHTML = `<label>Categories shown as</label><span class="seg"><button data-v="dropdown">Search + dropdown</button><button data-v="collapse">Collapsible</button><button data-v="dividers">Dividers</button></span>`;
   lr.querySelectorAll('.seg button').forEach(b => { b.classList.toggle('on', b.dataset.v === (ui.listMode || 'dropdown')); b.onclick = () => { ui.listMode = b.dataset.v; saveUI(); renderLeft(); renderSettings(); }; });
   el.appendChild(lr);
+  sec('3D view');
+  const ar = document.createElement('div'); ar.className = 'row';
+  ar.innerHTML = `<label>Play the fold-up when opening 3D<small>off: 3D opens on the folded box; press ▶ Fold to watch it</small></label><input type="checkbox" class="chk" ${ui.autoplay3d ? 'checked' : ''}>`;
+  ar.lastChild.onchange = e => { ui.autoplay3d = e.target.checked; saveUI(); };
+  el.appendChild(ar);
   sec('Box codes');
   const cr = document.createElement('div'); cr.className = 'row';
   cr.innerHTML = `<label>Show box codes<small>in the list, the header and file names</small></label><input type="checkbox" class="chk" ${ui.codes ? 'checked' : ''}>`;

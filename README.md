@@ -32,7 +32,7 @@ The material thickness is built into the formulas (a panel between two 90° fold
 
 Click **3D** at the bottom right of the preview. It's available for the folding cartons, the sleeve and the trays so far.
 
-- **Fold:** plays the assembly from the flat sheet to the finished box. The slider lets you scrub to any point, and **Flat** / **Folded** jump to either end.
+- **Fold:** plays the assembly (it opens on the folded box; tick **Settings → 3D view → Play the fold-up when opening 3D** to start the animation automatically) from the flat sheet to the finished box. The slider lets you scrub to any point, and **Flat** / **Folded** jump to either end.
 - **Camera:** drag to rotate, scroll to zoom, right-drag to pan. **Reset view** reframes it.
 - **Board colour:** white, kraft, grey or black.
 - **Live updates:** change any value on the right and the 3D model updates immediately.
