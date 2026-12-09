@@ -433,7 +433,10 @@ svg.addEventListener('pointermove', e => { if (!drag) return; const s = vb.w / s
 const endDrag = () => { drag = null; svg.classList.remove('drag'); };
 svg.addEventListener('pointerup', endDrag); svg.addEventListener('pointercancel', endDrag);
 function zoomAt(f, ox, oy) { const cw = svg.clientWidth, ch = svg.clientHeight; const px = vb.x + ox / cw * vb.w, py = vb.y + oy / ch * vb.h; vb.w *= f; vb.h *= f; vb.x = px - ox / cw * vb.w; vb.y = py - oy / ch * vb.h; setVB(); }
-svg.addEventListener('wheel', e => { e.preventDefault(); if (annKey) annEdit.blur(); const r = svg.getBoundingClientRect(); zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+svg.addEventListener('wheel', e => { e.preventDefault(); if (annKey) annEdit.blur(); const r = svg.getBoundingClientRect(); // zoom by how far the wheel actually turned, not by how many events arrive — many mice and smooth-scrolling
+  // browsers split one notch into a burst of small events; one standard notch (100 px) = one 15 % step
+  const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1), step = Math.max(-300, Math.min(300, px));
+  zoomAt(Math.pow(1.15, step / 100), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
 $('#zIn').onclick = () => zoomAt(1 / 1.3, svg.clientWidth / 2, svg.clientHeight / 2);
 $('#zOut').onclick = () => zoomAt(1.3, svg.clientWidth / 2, svg.clientHeight / 2);
 $('#zFit').onclick = fit;
