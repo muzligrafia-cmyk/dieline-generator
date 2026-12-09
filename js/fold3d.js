@@ -50,6 +50,7 @@ const Fold3D = (() => {
     const snapTargets = () => [...cutSegs, ...scoreSegs.map(s => [s.a, s.b])];
     for (const s of scoreSegs) for (const end of ['a', 'b']) {
       const p = s[end]; let best = null, bd = 0.9;
+      if (cutSegs.some(([a, b]) => { const q = nearestOnSeg(p, a, b); return Math.hypot(q.x - p.x, q.y - p.y) < 1e-6; })) continue;   // already on the edge
       for (const [a, b] of snapTargets()) { if ((a === s.a && b === s.b)) continue; const q = nearestOnSeg(p, a, b), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd && d > 1e-9) { bd = d; best = q; } }
       if (best) { p.x = best.x; p.y = best.y; }
     }
@@ -195,9 +196,10 @@ const Fold3D = (() => {
   }
 
   // ready-to-use model for one built dieline: every part analysed, tree + angle rules attached
-  function model(res, rules = {}) {
+  function model(res, allRules = {}) {
     const parts = [];
     for (const P of res.parts) {
+      const rules = (allRules.parts && (allRules.parts[P.name] || allRules.parts['*'])) || allRules;   // per-part rules (e.g. base vs lid)
       const net = analyse(P); if (!net || !net.panels.length) continue;
       const rootIdx = rules.root ? rules.root(net, res.v) : undefined;
       const T = tree(net, rootIdx);
@@ -220,7 +222,7 @@ const Fold3D = (() => {
       const angleOf = g => { const h = info(g), a = rules.angle ? rules.angle(h, net, res.v) : undefined, base = a === undefined ? 90 : a; return base === 0 ? 0 : base + extra(g) * (1 + (rules.layer ? rules.layer(h, net, res.v) : 0)); };
       T.stage = T.order.map(() => 0);
       for (const g of T.order) if (g !== T.root) { const st = rules.stage ? rules.stage(info(g), net, res.v) : undefined; T.stage[g] = st === undefined ? T.depth[g] : st; }
-      parts.push({ P, net, T, angleOf });
+      parts.push({ P, net, T, angleOf, upright: !!rules.upright, lid: rules.lid || null });
     }
     return parts;
   }

@@ -552,6 +552,30 @@ const trayStage = h => {
   if (h.perpToParent) return 0;                                     // corner glue flaps / ears
   return 3;                                                         // fold-over strip and inner wall
 };
+// Mailer: ears in, front + back walls up, side walls, fold-over walls over the ears, then the lid:
+// its side flaps bend in, the tuck flap bends, and the lid closes
+const isLidPanel = o => o && o.depth === 2 && !o.perpToParent && o.kids.length > 0 && o.child.A > 0.5 * o.parent.A;
+const mailerStage = (h, net) => {
+  if (h.parentIsRoot) return h.kids.some(k => Math.abs(k.axis.u[0] * h.axis.u[0] + k.axis.u[1] * h.axis.u[1]) < 0.7) ? 1 : 2;
+  if (isLidPanel(h)) return 6;
+  const par = h.parentIsRoot ? null : h.info(net.panels.indexOf(h.parent));
+  if (isLidPanel(par)) return h.perpToParent ? 4 : 5;
+  if (h.depth === 2 && h.perpToParent) return 0;                    // ears
+  return 3;                                                         // fold-over strips and inner walls
+};
+// polygon tubes: neighbouring wall panels meet at the polygon's outside angle (360° / sides)
+const polyTubeAngle = (h, net, v) => h.vertical ? 360 / Math.round(v.n) : undefined;
+// polygon trays (coffin, polygonal tray): a corner flap turns by the outside angle of the corner it sits on
+const polyFlapAngle = (h, net) => {
+  if (h.parentIsRoot || !h.perpToParent) return undefined;
+  const base = net.panels.find(p => !p.axis) || net.panels[0];
+  const ps = base.pts.filter((q, i, a) => { const p0 = a[(i - 1 + a.length) % a.length], p1 = a[(i + 1) % a.length]; return Math.abs((q.x - p0.x) * (p1.y - q.y) - (q.y - p0.y) * (p1.x - q.x)) > 1e-3; });
+  const { p, u } = h.axis; let best = null, bd = Infinity;
+  ps.forEach((q, i) => { const d = Math.abs((q.x - p.x) * u[1] - (q.y - p.y) * u[0]) + 0.01 * Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; best = i; } });
+  const q = ps[best], a = ps[(best - 1 + ps.length) % ps.length], c = ps[(best + 1) % ps.length];
+  const ang = Math.acos(clamp(((a.x - q.x) * (c.x - q.x) + (a.y - q.y) * (c.y - q.y)) / (Math.hypot(a.x - q.x, a.y - q.y) * Math.hypot(c.x - q.x, c.y - q.y)), -1, 1)) / D2R;
+  return 180 - ang;
+};
 // cartons and sleeves stand on the biggest body panel that is not the one carrying the glue flap
 const cartonRoot = net => {
   const glueSide = new Set(net.hinges.filter(h => net.panels[h.f1].glue || net.panels[h.f2].glue).flatMap(h => [h.f1, h.f2]));
@@ -562,6 +586,15 @@ const FOLD3D = {
   ste_back: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, snap: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
   auto: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, angle: h => isDiagonal(h) ? 0 : undefined },   // the glued diagonal crease lies flat in the erected box
   sleeve: { upright: true, root: cartonRoot, stage: h => h.glue ? 0 : 1 },
+  rsc: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
+  mailer: { stage: mailerStage },
+  lid_tray: { parts: { Base: { stage: trayStage }, Lid: { stage: trayStage, lid: { flip: true } } } },
+  lid_tube: { parts: { Base: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, Lid: { stage: trayStage, lid: { flip: true } } } },
+  lid_dw: { parts: { Base: { stage: trayStage }, Lid: { stage: trayStage, lid: { flip: true } } } },
+  lid_poly: { parts: { Base: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, angle: polyTubeAngle },
+                       Lid: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, angle: polyTubeAngle, lid: { flip: false } } } },
+  lid_coffin: { parts: { Base: { stage: trayStage, angle: polyFlapAngle }, Lid: { stage: trayStage, angle: polyFlapAngle, lid: { flip: true } } } },
+  polytray: { stage: trayStage, angle: polyFlapAngle },
   tray: { stage: trayStage }, foldtray: { stage: trayStage },
   nest_tray: { stage: trayStage, angle: (h, net, v) => {             // walls lean out; corner flaps follow the leaning wall
     const a = clamp(v.ang, 0, 40) * D2R;

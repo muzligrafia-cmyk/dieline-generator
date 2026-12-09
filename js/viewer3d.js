@@ -6,12 +6,11 @@
 const Viewer3D = (() => {
   const BOARDS = { white: ['White board', '#f2efe8'], kraft: ['Kraft', '#c79a63'], grey: ['Grey board', '#a9adab'], black: ['Black board', '#2b2b2b'] };
   let el = null, renderer, scene, camera, controls, root, ground, active = false, model = null, meshes = [], progress = 1, playing = false, playT0 = 0, playFrom = 0;
-  let board = 'white', lastKey = '', needFit = true, raf = 0;
-  let upright = false;
+  let board = 'white', lastKey = '', needFit = true, raf = 0, res3d = null;
   // flat-lying (trays): x → x, fold side (z) → up, y → −z.  Upright (cartons): net top → up, printed side → towards the camera
-  const NET_TO_WORLD = () => upright ? new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)
-                                     : new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
-
+  const NET_TO_WORLD = up => up ? new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)
+                                : new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
+  const FOLD_END = 0.75;   // with a lid: folding takes the first 75 %, putting the lid on the last 25 %
   function ui() {
     el = document.createElement('div'); el.id = 'view3d';
     el.innerHTML = `<div class="v3bar">
@@ -54,7 +53,7 @@ const Viewer3D = (() => {
     $('.v3slider').value = Math.round(progress * 100); $('.v3pct').textContent = Math.round(progress * 100) + ' %';
     $('.v3play').textContent = playing ? '❚❚ Pause' : '▶ Fold';
   }
-  function clear() { for (const m of meshes) { m.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); root.remove(m.group); } meshes = []; }
+  function clear() { if (!root) return; root.traverse(o => { if (o.geometry) o.geometry.dispose(); }); while (root.children.length) root.remove(root.children[0]); meshes = []; }
   function mats() {
     const c = new THREE.Color(BOARDS[board][1]), edge = c.clone().multiplyScalar(board === 'black' ? 2.2 : 0.55);
     return { face: new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }),
@@ -63,9 +62,10 @@ const Viewer3D = (() => {
   function recolour() { const m = mats(); for (const x of meshes) x.group.traverse(o => { if (o.isMesh) o.material = m.face; else if (o.isLineSegments) o.material = m.line; }); }
 
   function rebuild(res, rules) {
-    clear(); model = Fold3D.model(res, rules || {}); upright = !!(rules && rules.upright);
+    clear(); model = Fold3D.model(res, rules || {});
     const t = Math.max(0.15, +res.t || 0.3), m = mats();
     for (const part of model) {
+      part.group = new THREE.Group(); part.group.matrixAutoUpdate = false; root.add(part.group);
       part.net.panels.forEach((pn, i) => {
         const sh = new THREE.Shape(pn.pts.map(p => new THREE.Vector2(p.x, p.y)));
         for (const hole of pn.holes || []) sh.holes.push(new THREE.Path(hole.map(p => new THREE.Vector2(p.x, p.y))));
@@ -74,22 +74,49 @@ const Viewer3D = (() => {
         const mesh = new THREE.Mesh(geo, m.face); mesh.castShadow = true; mesh.receiveShadow = true;
         const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), m.line);
         const g = new THREE.Group(); g.add(mesh, lines); g.matrixAutoUpdate = false;
-        root.add(g); meshes.push({ group: g, part, i });
+        part.group.add(g); meshes.push({ group: g, part, i });
       });
     }
-    // place the folded object on the ground, centred; the base panel stays put while folding
-    root.matrixAutoUpdate = false; root.matrix.copy(NET_TO_WORLD());
-    const keep = progress; progress = 1; pose();
-    const box = new THREE.Box3().setFromObject(root);
-    root.matrix.premultiply(new THREE.Matrix4().makeTranslation(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2));
-    progress = keep; pose();
+    root.matrixAutoUpdate = false; root.matrix.identity();
+    // lay the parts out side by side on the ground (base in the middle, lids to its right), far enough apart
+    // that neither the flat sheets nor the folded parts overlap
+    const boxOf = (part, p) => { part.M = Fold3D.pose(part.net, part.T, p, part.angleOf); applyPanels(part); part.group.matrix.copy(NET_TO_WORLD(part.upright)); part.group.updateMatrixWorld(true); return new THREE.Box3().setFromObject(part.group); };
+    let cursor = null;
+    for (const part of model) {
+      const flat = boxOf(part, 0), fold = boxOf(part, 1);
+      const minX = Math.min(flat.min.x, fold.min.x), maxX = Math.max(flat.max.x, fold.max.x);
+      const dx = cursor === null ? -(fold.min.x + fold.max.x) / 2 : cursor - minX + 40;
+      part.slot = new THREE.Matrix4().makeTranslation(dx, -fold.min.y, -(fold.min.z + fold.max.z) / 2).multiply(NET_TO_WORLD(part.upright));
+      part.foldBox = fold.clone().translate(new THREE.Vector3(dx, -fold.min.y, -(fold.min.z + fold.max.z) / 2));
+      cursor = maxX + dx;
+    }
+    pose();
   }
-  function pose() {
-    for (const part of model || []) part.M = Fold3D.pose(part.net, part.T, progress, part.angleOf);
-    for (const m of meshes) {
-      const A = m.part.M[m.i]; if (!A) { m.group.visible = false; continue; }
+  function applyPanels(part) {
+    for (const m of meshes) if (m.part === part) {
+      const A = part.M[m.i]; if (!A) { m.group.visible = false; continue; }
       m.group.visible = true;
       m.group.matrix.set(A[0], A[1], A[2], A[3], A[4], A[5], A[6], A[7], A[8], A[9], A[10], A[11], 0, 0, 0, 1);
+    }
+  }
+  // where a lid sits at assembly progress q (0 = beside the base, 1 = closed on it)
+  function lidMatrix(part, base, q) {
+    const from = part.foldBox, to = base.foldBox, c0 = from.getCenter(new THREE.Vector3()), h = from.max.y - from.min.y;
+    const t = Math.max(0.15, +(res3d && res3d.t) || 0.3);
+    const hover = new THREE.Vector3((to.min.x + to.max.x) / 2, to.max.y + h / 2 + Math.max(20, h * 0.6), (to.min.z + to.max.z) / 2);
+    const final = new THREE.Vector3(hover.x, to.max.y + t - h / 2, hover.z);
+    const ease = k => k * k * (3 - 2 * k), a = ease(clamp(q / 0.55, 0, 1)), b = ease(clamp((q - 0.55) / 0.45, 0, 1));
+    const pos = a < 1 ? c0.clone().lerp(hover, a) : hover.clone().lerp(final, b);
+    if (a < 1) pos.y += Math.sin(a * Math.PI) * h * 0.6;
+    const rot = new THREE.Matrix4().makeRotationX(part.lid.flip ? Math.PI * a : 0);
+    return new THREE.Matrix4().makeTranslation(pos.x, pos.y, pos.z).multiply(rot).multiply(new THREE.Matrix4().makeTranslation(-c0.x, -c0.y, -c0.z));
+  }
+  function pose() {
+    const hasLid = (model || []).some(p => p.lid), pf = hasLid ? clamp(progress / FOLD_END, 0, 1) : progress, q = hasLid ? clamp((progress - FOLD_END) / (1 - FOLD_END), 0, 1) : 0;
+    const base = (model || []).find(p => !p.lid);
+    for (const part of model || []) {
+      part.M = Fold3D.pose(part.net, part.T, pf, part.angleOf); applyPanels(part);
+      part.group.matrix.copy(part.lid && base && q > 0 ? lidMatrix(part, base, q).multiply(part.slot) : part.slot);
     }
     root.updateMatrixWorld(true);
   }
@@ -137,7 +164,7 @@ const Viewer3D = (() => {
       const msg = el.querySelector('.v3msg');
       if (!FOLD3D[id]) { clear(); msg.textContent = '3D is not available for this template yet.'; msg.style.display = 'block'; return; }
       msg.style.display = 'none';
-      rebuild(res, FOLD3D[id]);
+      res3d = res; rebuild(res, FOLD3D[id]);
       if (!sameBox || needFit) { fitCamera(); needFit = false; }
       syncUI();
     },
