@@ -1,0 +1,465 @@
+// ============================================================
+//  TEMPLATE LIBRARY
+// ============================================================
+const dim = (key, label, def) => ({ key, label, def, min: 1, group: 'Size' });
+const num = (key, label, o = {}) => Object.assign({ key, label, def: 0, min: 0, unit: 'mm' }, o);
+const sel = (key, label, options, def) => ({ key, label, type: 'select', options, def });
+const chk = (key, label, def, group) => ({ key, label, type: 'check', def, group });
+const glueP = [num('glue', 'Glue flap width', { auto: (v, t) => r1(clamp(Math.min(v.L, v.W) * 0.3 + t, 8, 18)) }), num('glueAng', 'Glue flap end angle', { def: 15, unit: '°', max: 60 })];
+
+const TPL = [
+  { id: 'rsc', name: 'Slotted case', sub: 'flap options: 0201 / 0203 / 0200', cat: 'Corrugated', t: 4.5, dims: ['L', 'W', 'H'],
+    params: [dim('L', 'Length', 300), dim('W', 'Width', 200), dim('H', 'Depth', 150),
+      sel('top', 'Top flaps', [['meet', 'Meet in middle (0201)'], ['full', 'Full overlap (0203)'], ['none', 'None (0200)']], 'meet'),
+      sel('bottom', 'Bottom flaps', [['meet', 'Meet in middle (0201)'], ['full', 'Full overlap (0203)'], ['none', 'None']], 'meet'),
+      num('slot', 'Slot width', { auto: (v, t) => r1(Math.max(3, t * 1.5)) }),
+      num('gap', 'Gap where flaps meet', { def: 0 }),
+      num('flapR', 'Flap corner radius', { def: 0 }),
+      num('joint', 'Glue joint width', { auto: (v, t) => r1(clamp(Math.min(v.L, v.W) * 0.15, 25, 40)) }),
+      num('jointAng', 'Glue joint end angle', { def: 15, unit: '°', max: 60 })],
+    gen: genRSC },
+  { id: 'mailer', name: 'Mailer', sub: 'roll end, tuck front', cat: 'Corrugated', t: 3, dims: ['L', 'W', 'H'],
+    params: [dim('L', 'Length (left–right)', 250), dim('W', 'Width (front–back)', 180), dim('H', 'Height', 60),
+      sel('dbl', '180° folds', [['double', 'Double score (thickness gap)'], ['single', 'Single score']], 'double'),
+      num('tuck', 'Tuck flap depth', { auto: (v, t) => r1(v.H - t) }),
+      num('shoulder', 'Tuck shoulder (each side)', { auto: (v, t) => r1(2.5 * t + 1) }),
+      num('tuckR', 'Tuck corner radius', { def: 6 }),
+      num('ear', 'Ear length', { auto: (v, t) => r1(Math.min((v.W + 2 * t) * 0.4, (v.W + 2 * t) / 2 - 2 * t)) }),
+      num('earR', 'Ear corner radius', { def: 4 }),
+      num('flapR', 'Lid side flap radius', { def: 4 }),
+      num('tabW', 'Locking tab width', { auto: (v, t) => r1(clamp(v.W * 0.15, 10, 30)) }),
+      num('tabD', 'Locking tab depth', { auto: (v, t) => r1(t + 1) })],
+    gen: genMailer },
+  { id: 'foldtray', name: 'Fold-back tray', sub: 'no glue, double walls all round', cat: 'Trays & sleeves', t: 3, dims: ['L', 'W', 'H'], gen: genFoldTray,
+    params: [dim('L', 'Length (left–right)', 250), dim('W', 'Width (front–back)', 180), dim('H', 'Height', 60),
+      sel('dbl', '180° folds', [['double', 'Double score (thickness gap)'], ['single', 'Single score']], 'double'),
+      num('ear', 'Ear length', { auto: (v, t) => r1(Math.min((v.W + 3 * t) * 0.4, (v.W + 3 * t) / 2 - 2 * t)) }), num('earR', 'Ear corner radius', { def: 4 }),
+      num('tabW', 'Locking tab width', { auto: (v, t) => r1(clamp(v.W * 0.15, 10, 30)) }), num('tabD', 'Locking tab depth', { auto: (v, t) => r1(t + 1) })] },
+  { id: 'tray', name: 'Tray, glued corners', cat: 'Trays & sleeves', t: 1.5, dims: ['L', 'W', 'H'],
+    params: [dim('L', 'Length', 200), dim('W', 'Width', 150), dim('H', 'Height', 50),
+      num('flapW', 'Corner glue flap length', { auto: (v, t) => r1(Math.min((v.W + t) * 0.35, 40)) }),
+      num('flapR', 'Glue flap corner radius', { def: 2 }),
+      num('wallR', 'Side wall corner radius', { def: 0 })],
+    gen: genTray },
+  { id: 'sleeve', name: 'Sleeve', cat: 'Trays & sleeves', t: 0.5, dims: ['L', 'W'],
+    params: [dim('L', 'Width (front panel)', 100), dim('W', 'Depth (side panel)', 30), dim('H', 'Sleeve length', 150), ...glueP,
+      sel('notch', 'Thumb notch', [['front', 'Front, both ends'], ['both', 'Front & back, both ends'], ['none', 'None']], 'front'),
+      num('notchR', 'Thumb notch radius', { def: 12 })],
+    gen: genSleeve },
+];
+const tuckParams = [dim('L', 'Length (front panel)', 120), dim('W', 'Width (side panel)', 60), dim('H', 'Height', 150),
+  ...glueP,
+  num('tuck', 'Tuck flap depth', { auto: (v, t) => r1(clamp((v.W + t) * 0.25, 10, 30)), group: 'Tuck flap' }),
+  num('shoulder', 'Tuck shoulder (each side)', { auto: (v, t) => r1(t + 0.5), group: 'Tuck flap' }),
+  num('tuckR', 'Tuck corner radius', { def: 5, group: 'Tuck flap' }),
+  num('slitW', 'Lock slit length (0 = off)', { def: 6, group: 'Tuck flap' }),
+  num('slitH', 'Lock slit height above fold', { def: 1, group: 'Tuck flap' }),
+  num('slitR', 'Lock slit end curl radius', { def: 0.5, group: 'Tuck flap' }),
+  num('dust', 'Dust flap height', { auto: (v, t) => r1(Math.min((v.L + t) * 0.45, (v.W + t) * 0.6)), group: 'Dust flaps' }),
+  num('dustGap', 'Gap from fold corners', { auto: (v, t) => r1(t), group: 'Dust flaps' }),
+  num('dustChL', 'Lid side: base chamfer', { def: 3, group: 'Dust flaps' }),
+  num('dustInL', 'Lid side: lean-in at top', { def: 1, group: 'Dust flaps' }),
+  num('dustRL', 'Lid side: top corner radius', { def: 0, group: 'Dust flaps' }),
+  num('dustSh', 'Front side: shoulder height', { auto: (v, t) => r1(Math.min(6.5, (v.W + t) * 0.6 * 0.2)), group: 'Dust flaps' }),
+  num('dustChF', 'Front side: shoulder chamfer', { def: 2, group: 'Dust flaps' }),
+  num('dustTap', 'Front side: taper', { def: 4, group: 'Dust flaps' }),
+  num('dustR', 'Front side: top corner radius', { def: 2, group: 'Dust flaps' })];
+const snapParams = [num('snapD', 'Bottom flap depth', { auto: (v, t) => r1((v.W + t) * 0.67), group: 'Snap-lock bottom' }),
+  num('tongueW', 'Front tongue flat end', { auto: (v, t) => r1((v.L + t) / 2), group: 'Snap-lock bottom' }),
+  num('recessW', 'Back flap recess width', { auto: (v, t) => r1(v.W + t), group: 'Snap-lock bottom' }),
+  num('recessD', 'Back flap recess depth', { auto: (v, t) => r1((v.W + t) / 6), group: 'Snap-lock bottom' }),
+  num('snapR', 'Tongue / recess corner radius', { def: 5, group: 'Snap-lock bottom' }),
+  num('hook', 'Side flap hook (0 = none)', { def: 6, group: 'Snap-lock bottom' })];
+const autoParams = [num('autoD', 'Bottom flap depth', { auto: (v, t) => r1((v.W + t) / 2), group: 'Auto bottom (glued)', show: v => v.bottom === 'auto' }),
+  num('autoEx', 'Long flap foot extra depth', { auto: (v, t) => r1((v.W + t) * 0.27), group: 'Auto bottom (glued)', show: v => v.bottom === 'auto' }),
+  num('autoFoot', 'Long flap foot length', { auto: (v, t) => r1((v.L + t) * 0.4), group: 'Auto bottom (glued)', show: v => v.bottom === 'auto' }),
+  num('autoLean', 'Foot lean-in', { def: 4, group: 'Auto bottom (glued)', show: v => v.bottom === 'auto' }),
+  num('autoGap', 'Glue tab gap to fold', { def: 2, group: 'Auto bottom (glued)', show: v => v.bottom === 'auto' }),
+  num('autoR', 'Glue tab corner radius', { def: 4, group: 'Auto bottom (glued)', show: v => v.bottom === 'auto' })];
+const extraParams = [chk('thumbOn', 'Thumb cutout', false, 'Thumb cutout'),
+  num('thumbW', 'Thumb cutout width', { def: 18, group: 'Thumb cutout', en: 'thumbOn' }),
+  num('thumbD', 'Thumb cutout depth', { def: 8, group: 'Thumb cutout', en: 'thumbOn' }),
+  chk('winOn', 'Window', false, 'Window'),
+  num('winW', 'Window width', { auto: (v, t) => r1((v.L + t) * 0.58), group: 'Window', en: 'winOn' }),
+  num('winH', 'Window height', { auto: (v, t) => r1(v.H * 0.67), group: 'Window', en: 'winOn' }),
+  num('winR', 'Window corner radius', { def: 5, group: 'Window', en: 'winOn' }),
+  num('winY', 'Window offset from centre (+ = down)', { def: 0, min: -1000, group: 'Window', en: 'winOn' }),
+  Object.assign(sel('winPanel', 'Window on', [['front', 'Front panel'], ['back', 'Back panel (glue side)']], 'front'), { group: 'Window', en: 'winOn' })];
+for (const p of snapParams) p.show = v => v.bottom === 'snap';
+const closureParams = [sel('lidTop', 'Top tuck lid on', [['back', 'Back panel (glue side)'], ['front', 'Front panel']], 'back'),
+  sel('bottom', 'Bottom closure', [['tuckFront', 'Tuck lid on front panel'], ['tuckBack', 'Tuck lid on back panel'], ['snap', 'Snap lock 1-2-3 (no glue)'], ['auto', 'Auto / crash lock (glued)']], 'tuckFront')];
+for (const p of closureParams) p.group = 'Closures';
+const allTuck = [...tuckParams.slice(0, 3), ...closureParams, ...tuckParams.slice(3), ...snapParams, ...autoParams, ...extraParams];
+const FAMILIES = [
+  ['rte', 'Reverse tuck end', { lidTop: 'back', bottom: 'tuckFront' }],
+  ['rte_sw', 'Reverse tuck end, lids swapped', { lidTop: 'front', bottom: 'tuckBack' }],
+  ['ste', 'Straight tuck end', { lidTop: 'front', bottom: 'tuckFront' }],
+  ['ste_back', 'Straight tuck end, lids on back', { lidTop: 'back', bottom: 'tuckBack' }],
+  ['snap', 'Snap-lock bottom', { bottom: 'snap' }, 'no glue'],
+  ['auto', 'Auto bottom', { bottom: 'auto' }, 'crash lock, glued']];
+const isRope = v => v.handle === 'rope', isDie = v => v.handle === 'diecut', isLoop = v => v.handle === 'loop', isFlat = v => v.handle === 'flat';
+const bagParams = [dim('W', 'Width (front)', 120), dim('D', 'Gusset depth', 60), dim('H', 'Body height', 150),
+  num('top', 'Top fold-over (0 = none)', { def: 16, group: 'Bag' }),
+  num('glue', 'Side glue strip', { def: 13, group: 'Bag' }),
+  Object.assign(sel('bottom', 'Bottom', [['fold', 'Folded (diamond) bottom'], ['slit', 'Slit bottom'], ['taper', 'Tapered slit bottom']], 'fold'), { group: 'Bottom' }),
+  Object.assign(sel('upper', 'Upper bottom crease', [['back', 'Across the back panel'], ['front', 'Across the front panel and glue strip'], ['full', 'Across the full width']], 'back'), { group: 'Bottom' }),
+  num('overlap', 'Bottom overlap', { def: 10, group: 'Bottom' }),
+  num('slitOpen', 'Slit opening at the flap tips', { def: 1.5, group: 'Bottom', show: v => v.bottom === 'slit' }),
+  num('taperIn', 'Taper inset (each side)', { def: 2, group: 'Bottom', show: v => v.bottom === 'taper' }),
+  num('taperDepth', 'Taper depth', { def: 4, group: 'Bottom', show: v => v.bottom === 'taper' }),
+  Object.assign(sel('handle', 'Handle', [['none', 'None'], ['rope', 'Rope (punched holes)'], ['diecut', 'Die-cut slot'], ['loop', 'Loop (arch on the top edge)'], ['flat', 'Flat strips (glued under the fold-over)']], 'rope'), { group: 'Handle' }),
+  num('holeY', 'Holes from the fold line / top edge', { auto: v => r1(v.top > 0 ? v.top / 2 : 15), group: 'Handle', show: isRope }),
+  num('holeSp', 'Hole spacing', { auto: (v, t) => r1(Math.min((v.W + t) * 0.42, 80)), group: 'Handle', show: isRope }),
+  num('holeD', 'Hole diameter (bag body)', { def: 4, group: 'Handle', show: isRope, pre: 'Ø' }),
+  num('holeD2', 'Hole diameter (fold-over)', { def: 5, group: 'Handle', show: v => isRope(v) && v.top > 0, pre: 'Ø' }),
+  num('handW', 'Slot width', { auto: (v, t) => r1(Math.min((v.W + t) * 0.67, 90)), group: 'Handle', show: isDie }),
+  num('handH', 'Slot height', { def: 25, group: 'Handle', show: isDie }),
+  num('handY', 'Slot from the fold line / top edge', { def: 15, group: 'Handle', show: isDie }),
+  num('loopW', 'Loop outer width', { auto: (v, t) => r1(Math.min((v.W + t) * 0.65, 110)), group: 'Handle', show: isLoop }),
+  num('loopBand', 'Loop band width (sides)', { def: 12, group: 'Handle', show: isLoop }),
+  num('loopTop', 'Hole distance from the loop top', { def: 12, group: 'Handle', show: isLoop }),
+  num('loopLeg', 'Straight legs below the arch', { def: 0, group: 'Handle', show: isLoop }),
+  num('flatSW', 'Slit length', { def: 25, group: 'Handle', show: isFlat }),
+  num('flatSp', 'Slit spacing (centre to centre)', { def: 55, group: 'Handle', show: isFlat }),
+  num('flatOff', 'Slit depth below the fold line', { def: 2, group: 'Handle', show: isFlat }),
+  Object.assign(chk('stripsOn', 'Add the handle strips to the sheet', false), { group: 'Handle', show: isFlat, row: true }),
+  num('flatL', 'Strip length', { auto: (v, t) => r1((v.W + t) * 1.8), group: 'Handle', show: v => isFlat(v) && v.stripsOn }),
+  num('flatW', 'Strip width (unfolded)', { def: 30, group: 'Handle', show: v => isFlat(v) && v.stripsOn }),
+  chk('scalOn', 'Scalloped top edge', false, 'Scalloped top edge'),
+  num('scalW', 'Scallop width', { def: 10, group: 'Scalloped top edge', en: 'scalOn' }),
+  num('scalD', 'Scallop height', { def: 4, group: 'Scalloped top edge', en: 'scalOn' })];
+const BAGS = [
+  ['bag', 'Shopping bag', { handle: 'rope' }, 'rope handles'],
+  ['bag_slit', 'Slit-bottom bag', { handle: 'rope', bottom: 'slit' }],
+  ['bag_die', 'Die-cut handle bag', { handle: 'diecut', top: 0 }],
+  ['bag_loop', 'Loop handle bag', { handle: 'loop', top: 0 }],
+  ['bag_flat', 'Flat handle bag', { handle: 'flat' }],
+  ['bag_scal', 'Scalloped top bag', { handle: 'rope', top: 0, scalOn: true }]];
+for (const [id, name, pre, sub] of BAGS)
+  TPL.push({ id, name, sub, cat: 'Paper bags', t: 0.2, dims: ['W', 'D'], params: bagParams.map(p => pre[p.key] !== undefined ? Object.assign({}, p, { def: pre[p.key] }) : p), gen: genBag });
+TPL.push({ id: 'bag_gift', name: 'Gift bag with flap', sub: 'snap-lock bottom', cat: 'Paper bags', t: 0.2, dims: ['W', 'D'], gen: genGiftBag,
+  params: [dim('W', 'Width (front)', 100), dim('D', 'Gusset depth', 50), dim('H', 'Height', 140),
+    num('glue', 'Side glue strip', { def: 14, group: 'Bag' }),
+    Object.assign(sel('flapShape', 'Flap shape', [['scallop', 'Scalloped'], ['round', 'Round'], ['handle', 'With handle slot'], ['straight', 'Straight']], 'scallop'), { group: 'Flap' }),
+    num('flapH', 'Flap height', { def: 60, group: 'Flap' }),
+    num('flapSide', 'Straight sides before the curve', { auto: v => v.flapShape === 'round' ? 10 : 22, group: 'Flap', show: v => v.flapShape === 'round' || v.flapShape === 'scallop' }),
+    num('scalW', 'Scallop width', { def: 11, group: 'Flap', show: v => v.flapShape === 'scallop' }),
+    num('flapR', 'Flap corner radius', { def: 10, group: 'Flap', show: v => v.flapShape === 'straight' || v.flapShape === 'handle' }),
+    num('handW', 'Slot width', { def: 50, group: 'Flap', show: v => v.flapShape === 'handle' }),
+    num('handH', 'Slot height', { def: 18, group: 'Flap', show: v => v.flapShape === 'handle' }),
+    num('handY', 'Slot from the fold line', { def: 22, group: 'Flap', show: v => v.flapShape === 'handle' }),
+    Object.assign(chk('ribbonOn', 'Ribbon holes', true, 'Ribbon holes'), { show: v => v.flapShape !== 'handle' }),
+    num('holeY', 'Holes from the fold line', { def: 14, group: 'Ribbon holes', en: 'ribbonOn', show: v => v.flapShape !== 'handle' }),
+    num('holeSp', 'Hole spacing', { def: 36, group: 'Ribbon holes', en: 'ribbonOn', show: v => v.flapShape !== 'handle' }),
+    num('holeD', 'Hole diameter (back panel)', { def: 4, group: 'Ribbon holes', en: 'ribbonOn', pre: 'Ø', show: v => v.flapShape !== 'handle' }),
+    num('holeD2', 'Hole diameter (flap)', { def: 5, group: 'Ribbon holes', en: 'ribbonOn', pre: 'Ø', show: v => v.flapShape !== 'handle' }),
+    num('snapD', 'Bottom flap depth', { auto: (v, t) => r1((v.D + t) * 0.72), group: 'Snap-lock bottom' }),
+    num('tongueW', 'Front tongue flat end', { auto: (v, t) => r1((v.W + t) / 2), group: 'Snap-lock bottom' }),
+    num('recessW', 'Back flap recess width', { auto: (v, t) => r1((v.W + t) / 2), group: 'Snap-lock bottom' }),
+    num('recessD', 'Back flap recess depth', { def: 10, group: 'Snap-lock bottom' }),
+    num('snapR', 'Tongue / recess corner radius', { def: 3, group: 'Snap-lock bottom' }),
+    num('hook', 'Gusset flap hook', { def: 6, group: 'Snap-lock bottom' })] });
+TPL.push({ id: 'bag_tent', name: 'Tent bag', sub: 'one-piece, no glue', cat: 'Paper bags', t: 0.2, dims: ['W', 'D'], gen: genTentBag,
+  params: [dim('W', 'Width (front)', 160), dim('D', 'Depth (base and side wings)', 80), dim('H', 'Height (front and back)', 140),
+    num('fanUp', 'Side fan crease — upper reach', { auto: (v, t) => r1((v.D + t) * 0.75), group: 'Side wings' }),
+    num('fanLow', 'Side fan crease — lower reach', { auto: (v, t) => r1((v.D + t) * 0.3), group: 'Side wings' }),
+    chk('ribbonOn', 'Ribbon holes', true, 'Ribbon holes'),
+    num('holeY', 'Holes from the top edge', { def: 10, group: 'Ribbon holes', en: 'ribbonOn' }),
+    num('holeSp', 'Hole spacing (front / back)', { def: 50, group: 'Ribbon holes', en: 'ribbonOn' }),
+    num('wingHoleX', 'Side wing holes from the outer edge', { auto: (v, t) => r1((v.D + t) * 0.31), group: 'Ribbon holes', en: 'ribbonOn' }),
+    num('holeD', 'Hole diameter', { def: 5, group: 'Ribbon holes', en: 'ribbonOn', pre: 'Ø' })] });
+// ---- phase 4: geometric shapes ----
+const TABP = () => [num('tabD', 'Glue tab depth', { def: 6, group: 'Glue tabs' }), num('tabA', 'Glue tab side angle', { def: 45, unit: '°', min: 10, max: 89, group: 'Glue tabs' })];
+TPL.push(
+  { id: 'geo_prism', name: 'Prism', sub: 'cube, cuboid, rhombic, trapezoid, n-sided, star, oblique', cat: 'Geometric shapes', t: 0.3, dims: [], gen: genGeoPrism,
+    params: [Object.assign(sel('base', 'Base shape', [['regular', 'Regular polygon'], ['rect', 'Rectangle (cube / cuboid)'], ['rhombus', 'Rhombus'], ['trapezoid', 'Trapezoid'], ['star', 'Star']], 'regular'), { group: 'Size' }),
+      num('n', 'Number of sides / points', { def: 6, min: 3, max: 16, unit: '', step: 1, group: 'Size', show: v => v.base === 'regular' || v.base === 'star' }),
+      num('s', 'Side length / star radius', { def: 40, group: 'Size', show: v => ['regular', 'rhombus', 'star'].includes(v.base) }),
+      num('L', 'Length (bottom edge)', { def: 60, group: 'Size', show: v => v.base === 'rect' || v.base === 'trapezoid' }),
+      num('W', 'Width / depth', { def: 60, group: 'Size', show: v => v.base === 'rect' || v.base === 'trapezoid' }),
+      num('top', 'Top edge (trapezoid)', { def: 30, group: 'Size', show: v => v.base === 'trapezoid' }),
+      num('ang', 'Rhombus angle', { def: 60, unit: '°', min: 20, max: 160, group: 'Size', show: v => v.base === 'rhombus' }),
+      num('inner', 'Star inner radius (% of outer)', { def: 45, unit: '', min: 10, max: 95, group: 'Size', show: v => v.base === 'star' }),
+      num('H', 'Height', { def: 60, group: 'Size' }),
+      num('leanX', 'Lean (oblique), left–right', { def: 0, unit: '°', min: -60, max: 60, group: 'Lean' }), num('leanY', 'Lean (oblique), front–back', { def: 0, unit: '°', min: -60, max: 60, group: 'Lean' }),
+      Object.assign(sel('net', 'Net layout', [['strip', 'Strip (sides in a row)'], ['cross', 'Cross (sides around the bottom)']], 'strip'), { group: 'Glue tabs' }), ...TABP()] },
+  { id: 'geo_pyramid', name: 'Pyramid / frustum', sub: 'triangular to n-sided, pointed or cut off', cat: 'Geometric shapes', t: 0.3, dims: [], gen: genGeoPyramid,
+    params: [num('n', 'Number of sides', { def: 4, min: 3, max: 16, unit: '', step: 1, group: 'Size' }), num('s', 'Base side length', { def: 60, group: 'Size' }), num('H', 'Height (vertical)', { def: 70, group: 'Size' }),
+      num('topR', 'Top size (% of base, 0 = pointed)', { def: 0, unit: '', max: 95, group: 'Size' }), ...TABP()] },
+  { id: 'geo_gem', name: 'Gem', sub: 'diamond, brilliant cut, crystal, bipyramid', cat: 'Geometric shapes', t: 0.3, dims: [], gen: genGem,
+    params: [Object.assign(sel('style', 'Cut', [['diamond', 'Diamond (table + crown + pavilion)'], ['brilliant', 'Brilliant (twisted crown)'], ['crystal', 'Crystal (prism with points)'], ['bipyramid', 'Bipyramid']], 'diamond'), { group: 'Size' }),
+      num('n', 'Number of sides', { def: 8, min: 3, max: 16, unit: '', step: 1, group: 'Size' }), num('D', 'Girdle diameter', { def: 80, group: 'Size' }),
+      num('table', 'Table size (% of girdle)', { def: 55, unit: '', min: 10, max: 95, group: 'Size', show: v => v.style === 'diamond' || v.style === 'brilliant' }),
+      num('crown', 'Crown / top point height', { auto: v => r1(v.D * (v.style === 'diamond' || v.style === 'brilliant' ? 0.18 : 0.45)), group: 'Size' }),
+      num('pav', 'Pavilion / bottom point depth', { auto: v => r1(v.D * (v.style === 'crystal' ? 0.45 : 0.45)), group: 'Size' }),
+      num('body', 'Body height', { def: 60, group: 'Size', show: v => v.style === 'crystal' }), ...TABP()] },
+  { id: 'geo_star', name: '3D star', sub: 'puffed star, one piece where it fits', cat: 'Geometric shapes', t: 0.3, dims: [], gen: genStar3D,
+    params: [num('n', 'Number of points', { def: 5, min: 3, max: 12, unit: '', step: 1, group: 'Size' }), num('s', 'Outer radius', { def: 50, group: 'Size' }),
+      num('inner', 'Inner radius (% of outer)', { def: 45, unit: '', min: 10, max: 95, group: 'Size' }), num('h', 'Thickness at the centre (each side)', { def: 15, group: 'Size' }), ...TABP()] },
+  { id: 'geo_platonic', name: 'Platonic solid', sub: 'tetrahedron, cube, octahedron, icosahedron, dodecahedron', cat: 'Geometric shapes', t: 0.3, dims: [], gen: genPlatonic,
+    params: [Object.assign(sel('kind', 'Solid', [['tetra', 'Tetrahedron (4)'], ['cube', 'Cube (6)'], ['octa', 'Octahedron (8)'], ['icosa', 'Icosahedron (20)'], ['dodeca', 'Dodecahedron (12)']], 'icosa'), { group: 'Size' }),
+      num('s', 'Edge length', { def: 40, group: 'Size' }), ...TABP()] },
+  { id: 'geo_geodesic', name: 'Geodesic sphere', sub: 'low-poly sphere from triangles', cat: 'Geometric shapes', t: 0.3, dims: [], gen: genGeodesic,
+    params: [num('D', 'Diameter', { def: 100, group: 'Size' }), num('freq', 'Detail (frequency)', { def: 2, min: 1, max: 4, unit: '', step: 1, group: 'Size' }), ...TABP()] },
+  { id: 'geo_round', name: 'Cylinder / cone', sub: 'cylinder, cone, truncated cone', cat: 'Geometric shapes', t: 0.3, dims: [], gen: genRound,
+    params: [Object.assign(sel('kind', 'Shape', [['cylinder', 'Cylinder'], ['cone', 'Cone'], ['frustum', 'Truncated cone']], 'cylinder'), { group: 'Size' }),
+      num('D', 'Diameter (base)', { def: 60, group: 'Size' }), num('Dt', 'Top diameter', { def: 30, group: 'Size', show: v => v.kind === 'frustum' }), num('H', 'Height (vertical)', { def: 80, group: 'Size' }),
+      num('glue', 'Glue flap width', { def: 10, group: 'Glue tabs' }),
+      Object.assign(chk('caps', 'End caps with glue teeth', false, 'End caps'), { row: true }), num('teeth', 'Number of teeth', { def: 16, min: 6, max: 60, unit: '', step: 1, group: 'End caps', en: 'caps' }),
+      num('tabD', 'Tooth depth', { def: 6, group: 'End caps', en: 'caps' }), num('tabA', 'Tooth side angle', { def: 50, unit: '°', min: 10, max: 89, group: 'End caps', en: 'caps' })] },
+  { id: 'geo_sphere', name: 'Gore sphere', sub: 'faceted gores with crease lines, hemisphere option', cat: 'Geometric shapes', t: 0.2, dims: [], gen: genSphere,
+    params: [Object.assign(sel('kind', 'Shape', [['full', 'Full sphere (separate gores)'], ['hemi', 'Hemisphere (flat base, gores to the top)']], 'full'), { group: 'Size' }),
+      num('D', 'Diameter', { def: 100, group: 'Size' }), num('gores', 'Number of gores', { def: 12, min: 3, max: 48, unit: '', step: 1, group: 'Size' }),
+      num('rings', 'Facets per quarter (crease lines)', { def: 6, min: 1, max: 30, unit: '', step: 1, group: 'Size' }),
+      num('tabD', 'Glue tab depth (0 = none)', { def: 5, group: 'Glue tabs' }), num('tabA', 'Glue tab side angle', { def: 45, unit: '°', min: 10, max: 89, group: 'Glue tabs' })] });
+// ---- phase 3: cards & tags ----
+const isTag = v => v.outline === 'tag', usesEnd = (v, k) => isTag(v) && (v.top === k || v.bottom === k);
+TPL.push(
+  { id: 'tag_hang', name: 'Hang tag', sub: 'also luggage and price tags', cat: 'Cards & tags', t: 0.4, dims: [], gen: genHangTag,
+    params: [Object.assign(sel('outline', 'Outline', [['tag', 'Tag (choose top and bottom)'], ['circle', 'Circle'], ['diamond', 'Diamond']], 'tag'), { group: 'Size' }),
+      num('W', 'Width', { def: 50, min: 5, group: 'Size' }), num('H', 'Height', { def: 90, min: 5, group: 'Size', show: isTag }),
+      Object.assign(sel('top', 'Top', [['square', 'Square (rounded corners)'], ['round', 'Round'], ['chamfer', 'Chamfered'], ['point', 'Point'], ['notch', 'Swallow-tail notch'], ['inverted', 'Inverted corners'], ['leaf', 'Leaf (one round corner)']], 'square'), { group: 'Shape', show: isTag }), Object.assign(sel('bottom', 'Bottom', [['square', 'Square (rounded corners)'], ['round', 'Round'], ['chamfer', 'Chamfered'], ['point', 'Point'], ['notch', 'Swallow-tail notch'], ['inverted', 'Inverted corners'], ['leaf', 'Leaf (one round corner)']], 'square'), { group: 'Shape', show: isTag }),
+      num('r', 'Corner radius', { def: 3, group: 'Shape' }),
+      num('chamfer', 'Chamfer / inverted corner size', { def: 15, group: 'Shape', show: v => usesEnd(v, 'chamfer') || usesEnd(v, 'inverted') }),
+      num('point', 'Point height', { def: 20, group: 'Shape', show: v => usesEnd(v, 'point') }), num('notch', 'Notch depth', { def: 20, group: 'Shape', show: v => usesEnd(v, 'notch') }),
+      num('leafR', 'Leaf corner radius', { auto: v => r1(v.W / 2), group: 'Shape', show: v => usesEnd(v, 'leaf') }),
+      ...holeParams()] },
+  { id: 'tag_fold', name: 'Folded hang tag', sub: 'two panels, holes mirrored at the fold', cat: 'Cards & tags', t: 0.3, dims: [], gen: genFoldTag,
+    params: [Object.assign(sel('fold', 'Fold', [['top', 'Fold across (holes either side)'], ['side', 'Fold at the side (holes at the top)']], 'top'), { group: 'Size' }),
+      num('W', 'Width (folded)', { auto: v => v.fold === 'top' ? 45 : 100, group: 'Size' }), num('H', 'Height (folded)', { auto: v => v.fold === 'top' ? 65 : 100, group: 'Size' }),
+      num('r', 'Corner radius', { auto: v => v.fold === 'top' ? 3 : 0, group: 'Size' }),
+      num('holeD', 'Hole diameter', { auto: v => v.fold === 'top' ? 4 : 6, pre: 'Ø', group: 'Holes' }), num('holeY', 'Hole distance from the fold', { auto: v => v.fold === 'top' ? 9 : 16, group: 'Holes' }),
+      num('holeX', 'Hole offset (top fold: from centre; side fold: from top)', { auto: v => v.fold === 'top' ? 0 : 16, min: -200, group: 'Holes' })] },
+  { id: 'tag_neck', name: 'Bottle neck tag', sub: 'neck hole with fold line', cat: 'Cards & tags', t: 0.4, dims: [], gen: genNeckTag,
+    params: [Object.assign(sel('folds', 'Folds', [['one', 'One fold under the hole'], ['two', 'Hole between two folds']], 'one'), { group: 'Size' }),
+      num('W', 'Width', { auto: v => v.folds === 'two' ? 30 : 40, group: 'Size' }), num('H', 'Height', { def: 120, group: 'Size' }),
+      Object.assign(sel('top', 'Top', [['round', 'Round'], ['square', 'Square (rounded corners)']], 'round'), { group: 'Size', show: v => v.folds !== 'two' }),
+      num('r', 'Corner radius', { def: 3, group: 'Size' }),
+      num('neckD', 'Neck hole diameter', { auto: v => r1(v.W * (v.folds === 'two' ? 0.67 : 0.6)), pre: 'Ø', group: 'Neck hole' }),
+      num('neckY', 'Hole centre from the top', { auto: v => r1(v.folds === 'two' ? v.H * 0.42 : v.W / 2), group: 'Neck hole' }),
+      num('foldY', 'Fold line from the top', { auto: v => r1(v.H * 0.37), group: 'Neck hole', show: v => v.folds !== 'two' }),
+      num('foldGap', 'Fold distance from the hole', { auto: v => r1(v.H * 0.12), group: 'Neck hole', show: v => v.folds === 'two' }),
+      num('slits', 'Flex slits around the hole (0 = none)', { def: 0, max: 16, unit: '', step: 1, group: 'Neck hole' }), num('slitL', 'Slit length', { def: 3, group: 'Neck hole', show: v => v.slits > 0 })] },
+  { id: 'tag_door', name: 'Door hanger', sub: 'round hole or open hook', cat: 'Cards & tags', t: 0.4, dims: [], gen: genDoorHanger,
+    params: [num('W', 'Width', { def: 90, group: 'Size' }), num('H', 'Height', { def: 230, group: 'Size' }),
+      Object.assign(sel('bottom', 'Bottom', [['round', 'Round'], ['square', 'Square (rounded corners)']], 'square'), { group: 'Size' }), num('r', 'Corner radius', { def: 8, group: 'Size' }),
+      num('holeD', 'Hole diameter', { auto: v => r1(v.W * 0.62), pre: 'Ø', group: 'Hole' }), num('holeY', 'Hole centre from the top', { auto: v => r1(v.W / 2), group: 'Hole' }),
+      Object.assign(chk('hook', 'Open hook (slips over the handle)', false, 'Hole'), { row: true })] },
+  { id: 'card_shape', name: 'Card shape', sub: 'circle, oval, arch, scallop, wavy, vintage', cat: 'Cards & tags', t: 0.4, dims: [], gen: genCardShape,
+    params: [Object.assign(sel('shape', 'Shape', [['rect', 'Rectangle'], ['circle', 'Circle'], ['oval', 'Oval'], ['arch', 'Arch'], ['darch', 'Double arch'], ['scallop', 'Scalloped'], ['wavy', 'Wavy'], ['wavyoval', 'Wavy oval'], ['vintage', 'Vintage frame']], 'arch'), { group: 'Size' }),
+      num('W', 'Width', { def: 105, group: 'Size' }), num('H', 'Height', { def: 148, group: 'Size', show: v => v.shape !== 'circle' }),
+      num('r', 'Corner radius', { auto: v => v.shape === 'vintage' ? r1(Math.min(v.W, v.H) * 0.12) : 0, group: 'Edge', show: v => ['rect', 'arch', 'vintage'].includes(v.shape) }),
+      num('wave', 'Wave / scallop length', { auto: v => v.shape === 'scallop' ? 10 : 22, group: 'Edge', show: v => ['scallop', 'wavy'].includes(v.shape) }),
+      num('amp', 'Wave depth', { auto: v => v.shape === 'scallop' ? 4 : v.shape === 'vintage' ? r1(Math.min(v.W, v.H) * 0.06) : v.shape === 'wavyoval' ? 5 : 2.5, group: 'Edge', show: v => ['scallop', 'wavy', 'wavyoval', 'vintage'].includes(v.shape) }),
+      num('lobes', 'Number of waves', { def: 12, min: 3, max: 40, unit: '', step: 1, group: 'Edge', show: v => v.shape === 'wavyoval' })] },
+  { id: 'card_ticket', name: 'Ticket / boarding pass', sub: 'tear-off stub, double fold option', cat: 'Cards & tags', t: 0.3, dims: [], gen: genTicket,
+    params: [num('W', 'Width', { def: 200, group: 'Size' }), num('H', 'Height', { def: 80, group: 'Size' }), num('r', 'Corner radius', { def: 4, group: 'Size' }),
+      num('stub', 'Stub width', { auto: v => r1(v.W * 0.25), group: 'Folds' }), num('flap', 'Left fold-over strip (0 = single fold)', { def: 0, group: 'Folds' }),
+      Object.assign(sel('joint', 'At the fold lines', [['straight', 'Straight'], ['round', 'Rounded corners'], ['notch', 'Semicircle notches']], 'straight'), { group: 'Folds' }),
+      num('notchD', 'Notch diameter', { def: 6, pre: 'Ø', group: 'Folds', show: v => v.joint === 'notch' }),
+      Object.assign(sel('stubLine', 'Stub line', [['score', 'Crease'], ['perf', 'Perforation (tear-off)']], 'score'), { group: 'Folds' })] },
+  { id: 'card_invite', name: 'Folded invitation', sub: 'bifold, trifold, gatefold', cat: 'Cards & tags', t: 0.4, dims: [], gen: genInvite,
+    params: [Object.assign(sel('layout', 'Layout', [['bifold', 'Bifold'], ['trifold', 'Trifold'], ['gatefold', 'Gatefold (two doors)']], 'gatefold'), { group: 'Size' }),
+      num('W', 'Panel width (closed)', { def: 127, group: 'Size' }), num('H', 'Height', { def: 178, group: 'Size' }), num('r', 'Corner radius', { def: 0, group: 'Size' }),
+      num('inner', 'Inner panel narrower by', { def: 2, group: 'Size', show: v => v.layout === 'trifold' }),
+      num('door', 'Door width', { auto: v => r1(v.W / 2 - 1), group: 'Doors', show: v => v.layout === 'gatefold' }),
+      Object.assign(sel('top', 'Top', [['straight', 'Straight'], ['arch', 'Arched']], 'straight'), { group: 'Doors', show: v => v.layout === 'gatefold' }),
+      Object.assign(sel('doorTop', 'Door tops', [['up', 'Rise toward the middle'], ['down', 'Fall toward the middle']], 'up'), { group: 'Doors', show: v => v.layout === 'gatefold' && v.top === 'arch' }),
+      Object.assign(sel('edge', 'Door outer edges', [['straight', 'Straight'], ['wave', 'S-wave'], ['bracket', 'Vintage bracket']], 'straight'), { group: 'Doors', show: v => v.layout === 'gatefold' && v.top !== 'arch' }),
+      num('edgeA', 'Edge shape depth', { auto: v => r1(v.door * (v.edge === 'wave' ? 0.4 : 0.25)), group: 'Doors', show: v => v.layout === 'gatefold' && v.top !== 'arch' && v.edge !== 'straight' })] });
+// ---- phase 2: envelopes ----
+const cardP = (w, hh) => [dim('W', 'Card width', w), dim('H', 'Card height', hh), num('clear', 'Clearance around card', { def: 2, group: 'Size' })];
+const depthP = num('depth', 'Box depth (0 = flat envelope)', { def: 0, group: 'Size' });
+TPL.push(
+  { id: 'env4', name: 'Four-flap envelope', sub: 'euro, portrait, open end, wallet, square', cat: 'Envelopes', t: 0.2, dims: [], gen: genEnv4,
+    params: [Object.assign(sel('style', 'Style', [['euro', 'Euro flap (pointed)'], ['portrait', 'Portrait (long bottom flap)'], ['openend', 'Open end (wide side flaps)'], ['wallet', 'Wallet (deep bottom flap)'], ['square', 'Square (straight flaps)']], 'euro'), { group: 'Size' }),
+      ...cardP(148, 105), depthP,
+      num('topD', 'Top flap depth', { auto: envAuto('topD'), group: 'Flaps' }), num('topA', 'Top flap side angle', { auto: envAuto('topA'), unit: '°', max: 90, group: 'Flaps' }),
+      num('botD', 'Bottom flap depth', { auto: envAuto('botD'), group: 'Flaps' }), num('botA', 'Bottom flap side angle', { auto: envAuto('botA'), unit: '°', max: 90, group: 'Flaps' }),
+      num('sideD', 'Side flap depth', { auto: envAuto('sideD'), group: 'Flaps' }), num('sideA', 'Side flap side angle', { auto: envAuto('sideA'), unit: '°', max: 90, group: 'Flaps' }),
+      num('tipR', 'Flap tip radius', { auto: envAuto('tipR'), group: 'Flaps' }), num('lip', 'Straight start of each flap', { auto: envAuto('lip'), group: 'Flaps' }),
+      num('shR', 'Shoulder radius', { auto: envAuto('shR'), group: 'Flaps' }),
+      chk('linerOn', 'Liner', false, 'Liner'), num('linerIn', 'Liner inset', { def: 3, group: 'Liner', en: 'linerOn' }),
+      num('linerH', 'Liner body height', { auto: (v, t) => r1(envEH(v, t) * 0.5), group: 'Liner', en: 'linerOn' })] },
+  { id: 'env_petal', name: 'Petal envelope', sub: 'four round petals, box option', cat: 'Envelopes', t: 0.3, dims: [], gen: genPetal,
+    params: [...cardP(100, 100), depthP,
+      num('petTB', 'Top / bottom petal depth', { auto: (v, t) => r1(envEW(v, t) * (v.depth > 0 ? 0.65 : 0.5)), group: 'Petals' }), num('petS', 'Side petal depth', { auto: (v, t) => r1(envEH(v, t) * 0.5), group: 'Petals' }),
+      chk('lockOn', 'Slot + button lock', false, 'Lock'), num('btnD', 'Button diameter', { def: 12, pre: 'Ø', group: 'Lock', en: 'lockOn' }), num('slotW', 'Slot width', { def: 3, group: 'Lock', en: 'lockOn' }),
+      num('lockY', 'Lock distance from petal tip', { def: 4, group: 'Lock', en: 'lockOn' })] },
+  { id: 'env_poly', name: 'Hexagonal envelope', sub: 'star of triangle flaps, any number of sides', cat: 'Envelopes', t: 0.2, dims: [], gen: genPolyEnv,
+    params: [num('n', 'Number of sides', { def: 6, min: 3, max: 12, unit: '', step: 1, group: 'Size' }), num('s', 'Side length', { def: 60, group: 'Size' }),
+      num('ang', 'Flap base angle', { def: 60, unit: '°', max: 85, group: 'Flaps' }), num('tipR', 'Flap tip radius', { def: 0, group: 'Flaps' })] },
+  { id: 'env_seam', name: 'Side-seam envelope', sub: 'dome, rounded or oval flap', cat: 'Envelopes', t: 0.2, dims: [], gen: genSeamEnv,
+    params: [Object.assign(sel('flap', 'Closing flap', [['dome', 'Dome'], ['rounded', 'Rounded corners'], ['oval', 'Oval arc']], 'dome'), { group: 'Size' }), ...cardP(105, 148),
+      num('flapD', 'Flap depth', { auto: (v, t) => r1(envEW(v, t) * (v.flap === 'dome' ? 0.6 : v.flap === 'oval' ? 0.3 : 0.27)), group: 'Flap' }),
+      num('flapR', 'Flap corner radius', { def: 8, group: 'Flap', show: v => v.flap === 'rounded' }),
+      Object.assign(sel('open', 'Thumb cut in the back', [['semi', 'Semicircle'], ['wide', 'Wide rounded notch'], ['arc', 'Shallow arc'], ['none', 'None']], 'semi'), { group: 'Back' }),
+      num('openW', 'Thumb cut width', { auto: (v, t) => r1(envEW(v, t) * (v.open === 'semi' ? 0.4 : 0.7)), group: 'Back', show: v => v.open !== 'none' }),
+      num('openD', 'Thumb cut depth', { auto: (v, t) => r1(v.open === 'semi' ? envEW(v, t) * 0.2 : envEH(v, t) * 0.07), group: 'Back', show: v => v.open !== 'none' && v.open !== 'semi' }),
+      num('openR', 'Notch corner radius', { def: 4, group: 'Back', show: v => v.open === 'wide' }),
+      chk('slitOn', 'Tuck slit for the flap', false, 'Tuck slit'), num('slitW', 'Slit width', { auto: (v, t) => r1(envEW(v, t) * 0.18), group: 'Tuck slit', en: 'slitOn' }),
+      num('slitY', 'Slit ends below the top edge', { auto: v => r1(v.flapD + 1), group: 'Tuck slit', en: 'slitOn' }),
+      num('glue', 'Glue flap width', { auto: (v, t) => r1(clamp(envEW(v, t) * 0.08, 6, 15)), group: 'Flaps' }), num('botD', 'Bottom glue flap depth', { auto: (v, t) => r1(clamp(envEH(v, t) * 0.07, 6, 15)), group: 'Flaps' })] },
+  { id: 'env_flapless', name: 'Flapless envelope', sub: 'fold-over with glued sides, box option', cat: 'Envelopes', t: 0.2, dims: [], gen: genFlapless,
+    params: [...cardP(90, 120), depthP, num('sideW', 'Side glue flap width', { auto: (v, t) => r1(clamp(envEW(v, t) * 0.1, 6, 15)), group: 'Details' }),
+      num('sideCh', 'Side flap corner chamfer', { def: 1.5, group: 'Details' }), num('notchD', 'Thumb notch diameter (0 = none)', { def: 12, pre: 'Ø', group: 'Details' })] },
+  { id: 'env_trifold', name: 'Trifold envelope', sub: 'closing flap, pocket option', cat: 'Envelopes', t: 0.3, dims: [], gen: genTrifold,
+    params: [Object.assign(sel('flap', 'Closing flap', [['point', 'Point'], ['round', 'Rounded point'], ['arc', 'Arc'], ['long', 'Long point']], 'point'), { group: 'Size' }), ...cardP(127, 178),
+      num('flapD', 'Flap depth (crease to tip)', { auto: triAuto('D'), group: 'Flap' }), num('flapS', 'Straight part of the flap', { auto: triAuto('S'), group: 'Flap' }),
+      num('flapR', 'Flap corner radius', { auto: triAuto('r'), group: 'Flap', show: v => v.flap !== 'arc' }), num('tipR', 'Flap tip radius', { auto: triAuto('tr'), group: 'Flap', show: v => v.flap !== 'arc' }),
+      num('inner', 'Inner panel narrower by', { auto: (v, t) => v.pocketOn ? 2 : r1(envEW(v, t) * 0.1), group: 'Flap' }),
+      chk('pocketOn', 'Pocket', false, 'Pocket'), num('pocketH', 'Pocket height', { auto: (v, t) => r1(envEH(v, t) * 0.47), group: 'Pocket', en: 'pocketOn' }),
+      num('pocketV', 'Pocket notch depth', { auto: (v, t) => r1(envEH(v, t) * 0.16), group: 'Pocket', en: 'pocketOn' }), num('pocketVR', 'Notch radius', { auto: v => (v.flap === 'arc' || v.flap === 'long') ? 8 : 0, group: 'Pocket', en: 'pocketOn' }),
+      num('pocketG', 'Pocket glue flap width', { def: 8, group: 'Pocket', en: 'pocketOn' })] },
+  { id: 'env_sleeve', name: 'Pocket sleeve', sub: 'shaped opening, nine styles', cat: 'Envelopes', t: 0.3, dims: [], gen: genPocketSleeve,
+    params: [Object.assign(sel('open', 'Opening', [['semi', 'Thumb semicircle'], ['v', 'V notch'], ['arc', 'Wide arc'], ['wave', 'Soft wave'], ['diag', 'Diagonal'], ['corner', 'Round corner'], ['cusp', 'Deep cusp'], ['steps', 'Stepped diagonal'], ['curvev', 'Curved V']], 'semi'), { group: 'Size' }),
+      ...cardP(127, 178), num('openW', 'Opening width', { auto: slvAuto(0), group: 'Opening' }), num('openD', 'Opening depth', { auto: slvAuto(1), group: 'Opening', show: v => v.open !== 'semi' }),
+      num('openR', 'Opening corner radius', { def: 3, group: 'Opening', show: v => ['v', 'diag', 'cusp', 'curvev'].includes(v.open) }),
+      num('steps', 'Number of steps', { def: 3, min: 1, max: 8, unit: '', step: 1, group: 'Opening', show: v => v.open === 'steps' }),
+      num('glue', 'Glue flap width', { auto: (v, t) => r1(clamp(envEW(v, t) * 0.08, 6, 15)), group: 'Flaps' }), num('botD', 'Bottom glue flap depth', { auto: (v, t) => r1(clamp(envEH(v, t) * 0.06, 6, 15)), group: 'Flaps' })] });
+// ---- phase 1 entries ----
+const nP = (def, lbl = 'Number of sides') => num('n', lbl, { def, min: 3, max: 16, unit: '', step: 1, group: 'Size' });
+const clearP = num('clear', 'Lid clearance (total)', { def: 2, group: 'Lid' });
+const cornerSel = Object.assign(sel('corner', 'Corner flaps', [['square', 'Square glue flaps'], ['tapered', 'Tapered glue flaps'], ['none', 'None (tape the corners)']], 'square'), { group: 'Corners' });
+TPL.push(
+  { id: 'lid_tray', name: 'Tray box with lid', sub: 'base tray + lid tray', cat: 'Boxes with lid', t: 1, dims: ['L', 'W', 'H'], gen: genTrayLid,
+    params: [dim('L', 'Length', 100), dim('W', 'Width', 80), dim('H', 'Height', 40), num('lidH', 'Lid height', { def: 20, group: 'Lid' }), clearP, cornerSel,
+      num('flapD', 'Flap depth', { def: 15, group: 'Corners', show: v => v.corner !== 'none' }), num('flapGap', 'Gap to the long wall', { def: 1, group: 'Corners', show: v => v.corner !== 'none' }),
+      num('flapTaper', 'Flap taper', { def: 5, group: 'Corners', show: v => v.corner === 'tapered' })] },
+  { id: 'lid_tube', name: 'Tube box with lid', sub: 'glued tube, bottom flaps', cat: 'Boxes with lid', t: 0.5, dims: ['L', 'W', 'H'], gen: genTubeLid,
+    params: [dim('L', 'Length', 100), dim('W', 'Width', 80), dim('H', 'Height', 60), num('glue', 'Glue flap width', { def: 15, group: 'Tube' }), num('glueAng', 'Glue flap end angle', { def: 15, unit: '°', max: 60, group: 'Tube' }),
+      num('slit', 'Slit between bottom flaps', { def: 1, group: 'Tube' }), num('flapGap', 'Gap where bottom flaps meet', { def: 0, group: 'Tube' }),
+      num('lidH', 'Lid height', { def: 20, group: 'Lid' }), clearP, Object.assign({}, cornerSel, { group: 'Lid' }), num('flapD', 'Lid corner flap depth', { def: 15, group: 'Lid', show: v => v.corner !== 'none' }),
+      chk('holesOn', 'Hand holes', false, 'Hand holes'), num('holeW', 'Hole width', { def: 40, group: 'Hand holes', en: 'holesOn' }), num('holeH', 'Hole height', { def: 12, group: 'Hand holes', en: 'holesOn' }),
+      num('holeY', 'Hole from the top edge', { def: 15, group: 'Hand holes', en: 'holesOn' })] },
+  { id: 'lid_dw', name: 'Double-wall box with lid', sub: 'fold-over walls, corner ears', cat: 'Boxes with lid', t: 0.5, dims: ['L', 'W', 'H'], gen: genDoubleWallLid,
+    params: [dim('L', 'Length', 100), dim('W', 'Width', 80), dim('H', 'Height', 30), num('lidH', 'Lid height', { def: 25, group: 'Lid' }), clearP,
+      num('tab', 'Floor tab depth', { def: 10, group: 'Walls' }), num('inset', 'Inner wall extra inset', { def: 0.5, group: 'Walls' }),
+      num('ear', 'Ear length', { auto: v => r1(v.H), group: 'Walls' }), num('earR', 'Ear corner radius', { def: 5, group: 'Walls' }), num('earGap', 'Gap between ear and end wall', { def: 0.5, group: 'Walls' }), Object.assign(chk('glueEars', 'Glue the ears to the end walls', true, 'Walls'), { row: true })] },
+  { id: 'lid_poly', name: 'Polygon box with lid', sub: 'cube lid box at 4 sides', cat: 'Boxes with lid', t: 0.5, dims: [], gen: (v, t, w, a) => genPrism(v, t, w, a, true),
+    params: [nP(4), num('s', 'Side length', { def: 50, group: 'Size' }), num('H', 'Height', { def: 50, group: 'Size' }), num('lidH', 'Lid height', { def: 20, group: 'Lid' }), clearP,
+      num('glue', 'Glue flap width', { def: 10, group: 'Tube' }), num('glueAng', 'Glue flap end angle', { def: 25, unit: '°', max: 60, group: 'Tube' }),
+      num('fd', 'Tuck flap depth (base / top)', { auto: v => r1(Math.min(v.s * 0.25, 15)), group: 'Tube' })] },
+  { id: 'lid_coffin', name: 'Coffin box with lid', cat: 'Boxes with lid', t: 0.5, dims: [], gen: genCoffin,
+    params: [num('topW', 'Head width', { def: 35, group: 'Size' }), num('midW', 'Widest width', { def: 70, group: 'Size' }), num('botW', 'Foot width', { def: 35, group: 'Size' }),
+      num('L', 'Length', { def: 150, group: 'Size' }), num('shoulder', 'Widest point from the head', { def: 45, group: 'Size' }), num('H', 'Height', { def: 40, group: 'Size' }),
+      num('lidH', 'Lid height', { def: 20, group: 'Lid' }), clearP,
+      Object.assign(sel('walls', 'Walls', [['single', 'Single walls'], ['double', 'Double walls (folded in)']], 'single'), { group: 'Walls' }), num('gf', 'Corner glue flap width', { def: 12, group: 'Walls' })] },
+  { id: 'prism', name: 'Prism box', sub: 'hexagonal, octagonal…', cat: 'Polygonal boxes', t: 0.5, dims: [], gen: (v, t, w, a) => genPrism(v, t, w, a, false),
+    params: [nP(6), num('s', 'Side length', { def: 50, group: 'Size' }), num('H', 'Height', { def: 50, group: 'Size' }),
+      num('glue', 'Glue flap width', { def: 12, group: 'Details' }), num('glueAng', 'Glue flap end angle', { def: 25, unit: '°', max: 60, group: 'Details' }),
+      num('fd', 'Tuck flap depth (top / bottom)', { auto: v => r1(Math.min(v.s * 0.25, 15)), group: 'Details' })] },
+  { id: 'pyramid', name: 'Pyramid box', cat: 'Polygonal boxes', t: 0.5, dims: [], gen: genPyramid,
+    params: [nP(6), num('s', 'Base side length', { def: 100, group: 'Size' }), num('H', 'Height (vertical)', { def: 100, group: 'Size' }),
+      num('gf', 'Side glue flap', { def: 12, group: 'Details' }), num('gt', 'Base glue strips', { def: 5, group: 'Details' })] },
+  { id: 'polytray', name: 'Polygonal tray', cat: 'Polygonal boxes', t: 0.5, dims: [], gen: genPolyTray,
+    params: [nP(6), num('s', 'Side length', { def: 50, group: 'Size' }), num('H', 'Wall height', { def: 30, group: 'Size' }), num('gf', 'Corner glue flap width', { def: 12, group: 'Details' })] },
+  { id: 'pillow', name: 'Pillow box', cat: 'Pillow boxes', t: 0.4, dims: ['W'], gen: genPillow,
+    params: [dim('W', 'Width', 80), dim('L', 'Length', 120), num('bulge', 'End curve depth', { def: 25, group: 'Details' }), num('asym', 'Asymmetric offset (0 = symmetric)', { def: 0, group: 'Details' }),
+      num('glue', 'Glue flap width', { def: 12, group: 'Details', show: v => v.tabs !== 'both' }),
+      Object.assign(sel('tabs', 'Hanging tab', [['none', 'None'], ['both', 'Tabs on both sides'], ['side', 'Double tab on one side']], 'none'), { group: 'Hanging tab' }),
+      num('tabW', 'Tab width', { auto: v => v.tabs === 'both' ? 35 : 25, group: 'Hanging tab', show: v => v.tabs !== 'none' }),
+      num('tabR', 'Tab corner radius', { def: 5, group: 'Hanging tab', show: v => v.tabs === 'both' }),
+      Object.assign(sel('slotShape', 'Slot shape', [['slot', 'Rounded slot'], ['keyhole', 'Slot with centre hole']], 'slot'), { group: 'Hanging tab', show: v => v.tabs !== 'none' }),
+      num('slotW', 'Slot width', { auto: v => v.tabs === 'both' ? 20 : 8, group: 'Hanging tab', show: v => v.tabs !== 'none' }),
+      num('slotH', 'Slot height', { auto: v => v.tabs === 'both' ? 60 : 30, group: 'Hanging tab', show: v => v.tabs !== 'none' }),
+      num('slotR', 'Slot corner radius', { def: 5, group: 'Hanging tab', show: v => v.tabs !== 'none' && v.slotShape === 'slot' }),
+      num('keyD', 'Centre hole diameter', { def: 12, group: 'Hanging tab', pre: 'Ø', show: v => v.tabs !== 'none' && v.slotShape === 'keyhole' }),
+      chk('thumbOn', 'Thumb notch', false, 'Thumb notch'), num('thumbW', 'Notch width', { def: 10, group: 'Thumb notch', en: 'thumbOn' }),
+      chk('winOn', 'Window', false, 'Window'), num('winW', 'Window width', { def: 40, group: 'Window', en: 'winOn' }), num('winH', 'Window height', { def: 60, group: 'Window', en: 'winOn' }), num('winR', 'Window corner radius', { def: 5, group: 'Window', en: 'winOn' }),
+      chk('ovalOn', 'Oval hang hole', false, 'Oval hang hole'), num('ovalW', 'Oval width', { def: 36, group: 'Oval hang hole', en: 'ovalOn' }), num('ovalH', 'Oval height', { def: 16, group: 'Oval hang hole', en: 'ovalOn' }),
+      num('ovalY', 'Oval from the curve peak', { def: 15, group: 'Oval hang hole', en: 'ovalOn' })] },
+  { id: 'pillow_poly', name: 'Polygonal pillow box', sub: 'straight pointed ends', cat: 'Pillow boxes', t: 0.4, dims: ['W'], gen: genPolyPillow,
+    params: [dim('W', 'Width', 80), dim('L', 'Length', 120), num('peak', 'End point height', { def: 25, group: 'Details' }), num('glue', 'Glue flap width', { def: 12, group: 'Details' })] },
+  { id: 'pillow_sq', name: 'Square pillow box', sub: 'two squares, curved creases', cat: 'Pillow boxes', t: 0.3, dims: [], gen: genSquarePillow,
+    params: [num('a', 'Square side', { def: 125, group: 'Size' })] },
+  { id: 'nest_tray', name: 'Nestable tray', sub: 'flared walls', cat: 'Trays & sleeves', t: 0.5, dims: ['L', 'W', 'H'], gen: genNestTray,
+    params: [dim('L', 'Length', 150), dim('W', 'Width', 100), dim('H', 'Height (vertical)', 40), num('ang', 'Wall flare angle', { def: 15, unit: '°', max: 40, group: 'Details' }),
+      num('gf', 'Glue flap width', { def: 10, group: 'Details' }), num('flapTaper', 'Glue flap end taper', { def: 7, group: 'Details' })] });
+const tuckTpls = [];
+for (const [id, name, pre, sub] of FAMILIES) {
+  tuckTpls.push({ id, name, sub, cat: 'Folding cartons', t: 0.5, dims: ['L', 'W', 'H'],
+    params: allTuck.map(p => pre[p.key] !== undefined ? Object.assign({}, p, { def: pre[p.key] }) : p), gen: genTuck });
+}
+TPL.unshift(...tuckTpls);
+for (const t of TPL) for (const p of t.params) if (/radius/i.test(p.label)) p.rad = true;
+const TPLMAP = Object.fromEntries(TPL.map(t => [t.id, t]));
+const fullName = t => t.name;
+// ---- Code system ----
+// FEFCO codes where a universal code exists; otherwise our own readable codes:
+// FC-<top><bottom>[-suffix]   B = tuck lid on back panel, F = tuck lid on front panel, S = snap lock, A = auto / crash lock
+//                             suffix: M = mirrored, T = thumb cutout, W = window
+// TR-GC tray glued corners · LB-TL telescope lid box · SL-4P sleeve (-T / -TT thumb notches)
+// EN-EF euro flap envelope · EN-PK pocket envelope · BG-SB square-bottom bag (-H handle holes) · PL-CE pillow box
+const CODES = {
+  rsc: v => { const k = v.top + '/' + v.bottom;
+    return 'FEFCO ' + ({ 'meet/meet': '0201', 'full/full': '0203', 'none/meet': '0200' }[k] || '0201 mod.'); },
+  mailer: () => 'FEFCO 0427', tray: () => 'TR-GC',
+  lid_tray: v => 'LB-T' + ({ none: 'N', square: 'S', tapered: 'T' }[v.corner] || ''), lid_tube: v => 'LB-TB' + (v.holesOn ? '-H' : ''), lid_dw: () => 'LB-DW',
+  lid_poly: v => 'LB-P' + Math.round(v.n), lid_coffin: v => 'LB-CF' + (v.walls === 'double' ? '-D' : ''),
+  prism: v => 'PB-PR' + Math.round(v.n), pyramid: v => 'PB-PY' + Math.round(v.n), polytray: v => 'TR-P' + Math.round(v.n), nest_tray: () => 'TR-NS', foldtray: () => 'TR-FB',
+  pillow_poly: () => 'PL-PO', pillow_sq: () => 'PL-SQ',
+  pillow: v => { const s = (v.asym > 0 ? 'A' : '') + (v.thumbOn ? 'T' : '') + (v.winOn ? 'W' : '') + (v.ovalOn ? 'O' : '') + (v.tabs === 'both' ? 'H1' : v.tabs === 'side' ? (v.slotShape === 'keyhole' ? 'H3' : 'H2') : ''); return 'PL-CE' + (s ? '-' + s : ''); },
+  sleeve: v => 'SL-4P' + (v.notch === 'none' || !(v.notchR > 0) ? '' : v.notch === 'both' ? '-TT' : '-T'),
+  env4: v => 'EN-4F-' + ({ euro: 'E', portrait: 'P', openend: 'O', wallet: 'W', square: 'S' }[v.style] || 'E') + (v.depth > 0 ? 'B' : '') + (v.linerOn ? 'L' : ''),
+  env_petal: v => 'EN-PT' + (v.depth > 0 ? '-B' : '') + (v.lockOn ? 'K' : ''), env_poly: v => 'EN-PG' + Math.round(v.n),
+  env_seam: v => 'EN-SS-' + ({ dome: 'D', rounded: 'R', oval: 'O' }[v.flap] || 'D'), env_flapless: v => 'EN-FL' + (v.depth > 0 ? '-B' : ''),
+  env_trifold: v => 'EN-TF-' + ({ point: 'P', round: 'R', arc: 'A', long: 'L' }[v.flap] || 'P') + (v.pocketOn ? 'K' : ''),
+  geo_prism: v => 'GS-PR-' + ({ regular: 'N' + Math.round(v.n), rect: 'R', rhombus: 'RH', trapezoid: 'TZ', star: 'ST' + Math.round(v.n) }[v.base] || 'N') + ((v.leanX || v.leanY) ? '-O' : '') + (v.net === 'cross' ? '-X' : ''),
+  geo_pyramid: v => 'GS-' + (v.topR > 0 ? 'FR' : 'PY') + Math.round(v.n), geo_gem: v => 'GS-GM-' + ({ diamond: 'D', brilliant: 'B', crystal: 'C', bipyramid: 'P' }[v.style] || 'D') + Math.round(v.n),
+  geo_star: v => 'GS-ST' + Math.round(v.n), geo_platonic: v => 'GS-PL-' + ({ tetra: '4', cube: '6', octa: '8', icosa: '20', dodeca: '12' }[v.kind] || '20'),
+  geo_geodesic: v => 'GS-GD' + Math.round(v.freq), geo_round: v => 'GS-' + ({ cylinder: 'CY', cone: 'CN', frustum: 'CT' }[v.kind] || 'CY') + (v.caps ? '-C' : ''),
+  geo_sphere: v => 'GS-SP' + (v.kind === 'hemi' ? 'H' : 'F') + Math.round(v.gores),
+  tag_hang: v => { const L = { square: 'S', round: 'R', chamfer: 'C', point: 'P', notch: 'V', inverted: 'I', leaf: 'L' }; return v.outline === 'circle' ? 'TG-H-O' : v.outline === 'diamond' ? 'TG-H-D' : 'TG-H-' + (L[v.top] || 'S') + (L[v.bottom] || 'S'); },
+  tag_fold: v => 'TG-F' + (v.fold === 'side' ? 'S' : 'T'), tag_neck: v => 'TG-BN' + (v.folds === 'two' ? '2' : ''), tag_door: v => 'TG-DH' + (v.hook ? '-K' : ''),
+  card_shape: v => 'CD-S-' + ({ rect: 'RC', circle: 'CI', oval: 'OV', arch: 'AR', darch: 'DA', scallop: 'SC', wavy: 'WV', wavyoval: 'WO', vintage: 'VT' }[v.shape] || 'AR'),
+  card_ticket: v => 'CD-T' + (v.flap > 0 ? '2' : '1') + ({ straight: '', round: 'R', notch: 'N' }[v.joint] || '') + (v.stubLine === 'perf' ? 'P' : ''),
+  card_invite: v => 'CD-I-' + ({ bifold: 'B', trifold: 'T', gatefold: 'G' }[v.layout] || 'G') + (v.layout === 'gatefold' ? (v.top === 'arch' ? (v.doorTop === 'down' ? 'AD' : 'AU') : ({ straight: '', wave: 'W', bracket: 'K' }[v.edge] || '')) : ''),
+  env_sleeve: v => 'EN-PS-' + ({ semi: 'C', v: 'V', arc: 'A', wave: 'W', diag: 'D', corner: 'R', cusp: 'K', steps: 'S', curvev: 'M' }[v.open] || 'C'),
+};
+function tuckCode(v) {
+  const top = v.lidTop === 'front' ? 'F' : 'B', bot = { tuckFront: 'F', tuckBack: 'B', snap: 'S', auto: 'A' }[v.bottom] || '?';
+  const suf = (v.mirror ? 'M' : '') + (v.thumbOn ? 'T' : '') + (v.winOn ? 'W' : '');
+  return `FC-${top}${bot}${suf ? '-' + suf : ''}`;
+}
+const defaultsV = t => Object.fromEntries(t.params.map(p => [p.key, p.def]));
+function bagCode(v) {
+  const b = { fold: 'F', slit: 'S', taper: 'T' }[v.bottom] || '?', hd = { none: 'N', rope: 'R', diecut: 'D', loop: 'L', flat: 'P' }[v.handle] || '?';
+  const suf = (v.mirror ? 'M' : '') + (v.scalOn ? 'C' : '');
+  return `BG-${b}${hd}${suf ? '-' + suf : ''}`;
+}
+const codeOf = (t, v) => { v = v || defaultsV(t); return t.gen === genTuck ? tuckCode(v) : t.gen === genBag ? bagCode(v) : t.gen === genGiftBag ? 'GB-SL-' + ({ scallop: 'C', round: 'R', handle: 'H', straight: 'S' }[v.flapShape] || '?') + (v.mirror ? '-M' : '') : t.gen === genTentBag ? 'GB-TN' + (v.mirror ? '-M' : '') : (CODES[t.id] ? CODES[t.id](v) : ''); };
+
+// Resolve values (manual / auto / default) and generate
+function build(state) {
+  const tpl = TPLMAP[state.tplId], t = Math.max(0, +state.t || 0);
+  const v = {}, autoVals = {};
+  for (const p of tpl.params) {
+    const raw = state.values[p.key];
+    if (p.type === 'select') { v[p.key] = raw ?? p.def; continue; }
+    if (p.type === 'check') { v[p.key] = raw === undefined || raw === null ? !!p.def : !!raw; continue; }
+    let val;
+    if (raw !== undefined && raw !== null && raw !== '' && isFinite(+raw)) val = +raw;
+    else if (p.auto) { val = p.auto(v, t); autoVals[p.key] = val; }
+    else val = p.def;
+    if (tpl.dims.includes(p.key) && state.dimsMode === 'outside') val -= 2 * t;
+    v[p.key] = val;
+  }
+  const warn = [], ann = [];
+  let res;
+  try { res = tpl.gen(v, t, warn, ann); }
+  catch (e) { res = { parts: [], info: [] }; warn.push('Could not draw this combination: ' + e.message); }
+  v.mirror = !!state.mirror || state.values.mirror === 'right';
+  if (v.mirror && res.parts.length) {
+    const b0 = partsBounds(res.parts), c = 2 * b0.x + b0.w, mp = a => a.map(p => p.mirrorX(c));
+    res.parts = res.parts.map(P => ({ name: P.name, outline: P.outline.mirrorX(c), inner: mp(P.inner), cut: mp(P.cut), score: mp(P.score), perf: mp(P.perf), glue: mp(P.glue) }));
+    for (const a of ann) {
+      if (a.t === 'd' || a.t === 'g') { a.x1 = c - a.x1; a.x2 = c - a.x2; } else a.x = c - a.x;
+      if (a.t === 'g' && a.axis === 'y') { a.at = c - a.at; a.off = -a.off; }
+    }
+  }
+  const bounds = res.parts.length ? partsBounds(res.parts) : { x: 0, y: 0, w: 100, h: 100 };
+  for (const P of res.parts) if (P.outline && /NaN|Infinity/.test(P.outline.svg())) warn.push('Some values are out of range.');
+  const warns = warn.map(w => typeof w === 'string' ? { msg: w, keys: [] } : w);
+  return { tpl, t, v, autoVals, parts: res.parts, info: res.info, warn: warns, bounds, ann };
+}
