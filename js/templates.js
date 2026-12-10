@@ -658,7 +658,9 @@ const bagTube = net => { if (net._bag) return net._bag;
   const wmax = Math.max(...row.map(p => xr(p)[1] - xr(p)[0])), narrow = p => xr(p)[1] - xr(p)[0] < wmax * 0.75;
   const centres = [];
   for (let i = 0; i + 1 < row.length; i++) if (!row[i].glue && narrow(row[i]) && narrow(row[i + 1])) centres.push(xr(row[i])[1]);
-  return net._bag = { top: rt, bot: Math.max(...row.map(p => yr(p)[1])), centre: x => centres.some(c => Math.abs(c - x) < 0.5), narrow, wmax }; };
+  const gw = Math.min(...row.filter(p => !p.glue && narrow(p)).map(p => xr(p)[1] - xr(p)[0]));
+  const gtop = Math.min(...row.filter(p => !p.glue && narrow(p)).map(p => yr(p)[0]));   // gussets carry no handles or scallops
+  return net._bag = { top: Number.isFinite(gtop) ? gtop : rt, bot: Math.max(...row.map(p => yr(p)[1])), centre: x => centres.some(c => Math.abs(c - x) < 0.5), narrow, wmax, gw }; };
 const bagRoot = net => { const i = cartonRoot(net); net._root = i; return i; };
 const diagonalH = h => !h.vertical && !h.horizontal;
 const bagLayer = (t, k) => Math.atan(1.5 * t * k / 40) / D2R;
@@ -685,7 +687,7 @@ const bagStage = (h, net) => { const B = bagTube(net), y = h.child.c.y, x = h.ax
   return 3; };                                                        // the block bottom closes as one movement
 // paper bags aren't boxes: once folded, the gussets cave in towards the top and the front and back lean together
 const bagDeform = net => { const B = bagTube(net), r = net.panels[net._root], [x0, x1] = xr(r), H = B.bot - B.top;
-  const gw = Math.min(...net.panels.filter(p => !p.glue && yr(p)[0] < B.top + 1 && yr(p)[1] > B.top + 5 && B.narrow(p)).map(p => xr(p)[1] - xr(p)[0]));
+  const gw = B.gw;
   const zc = gw, k = 0.42;
   return (X, Y, Z, a) => { const h = clamp((B.bot - Y) / H, 0, 1), f = Math.pow(h, 1.6), u = (Z - zc) / zc, s = zc * (1 - a * k * f);
     const din = Math.sqrt(Math.max(0, zc * zc - s * s)) * (1 - Math.min(1, Math.abs(u)));
@@ -715,7 +717,8 @@ const FOLD3D = {
   lid_tray: { parts: { Base: { stage: trayStage }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_tube: { parts: { Base: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_dw: { parts: { Base: { stage: trayStage, angle: dwAngle }, Lid: { stage: trayStage, angle: dwAngle, lid: { flip: true } } } },
-  bag_gift: { upright: true, root: bagRoot, angle: giftAngle, stage: giftStage, skip: bagSkip, close: bagClose, relax: inBottom, settle: 0.15, deform: bagDeform },
+  bag_gift: { upright: true, root: bagRoot, angle: giftAngle, stage: giftStage, skip: bagSkip, close: bagClose, relax: inBottom, settle: 0.15,
+    deform: net => { const f = bagDeform(net), B = bagTube(net); f.rigid = new Set(net.panels.filter(p => p.axis && p.c.y < B.top).map(p => p.idx)); return f; } },
   bag_tent: { root: tentRoot, angle: tentAngle, stage: tentStage, close: h => !h.vertical && !h.horizontal, relax: h => !(h.horizontal && h.parentIsRoot) },
   bag: BAG3D, bag_slit: BAG3D, bag_die: BAG3D, bag_loop: BAG3D, bag_flat: BAG3D, bag_scal: BAG3D,
   lid_poly: { parts: { Base: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0 },

@@ -119,10 +119,14 @@ const Viewer3D = (() => {
       m.group.visible = true;
       if (part.deform) {   // bending part: move every vertex (fold pose, then the settle) instead of moving the panel as a whole
         const amt = part.bend || 0;
+        // stiff pieces (a gift bag's flap) don't bend: they ride along with the point where they're creased on
+        let shift = null;
+        if (amt > 0 && part.deform.rigid && part.deform.rigid.has(m.i)) { const q = part.net.panels[m.i].axis.p, X0 = A[0] * q.x + A[1] * q.y + A[3], Y0 = A[4] * q.x + A[5] * q.y + A[7], Z0 = A[8] * q.x + A[9] * q.y + A[11];
+          const d = part.deform(X0, Y0, Z0, amt); shift = [d[0] - X0, d[1] - Y0, d[2] - Z0]; }
         const go = (src, attr) => { const d = attr.array;
           for (let k = 0; k < src.length; k += 3) { const x = src[k], y = src[k + 1], z = src[k + 2];
             let X = A[0] * x + A[1] * y + A[2] * z + A[3], Y = A[4] * x + A[5] * y + A[6] * z + A[7], Z = A[8] * x + A[9] * y + A[10] * z + A[11];
-            if (amt > 0) [X, Y, Z] = part.deform(X, Y, Z, amt);
+            if (amt > 0) { if (shift) { X += shift[0]; Y += shift[1]; Z += shift[2]; } else [X, Y, Z] = part.deform(X, Y, Z, amt); }
             d[k] = X; d[k + 1] = Y; d[k + 2] = Z; }
           attr.needsUpdate = true; };
         go(m.orig, m.mesh.geometry.attributes.position); m.mesh.geometry.computeVertexNormals(); m.mesh.geometry.computeBoundingBox();

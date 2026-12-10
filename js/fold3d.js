@@ -183,6 +183,7 @@ const Fold3D = (() => {
 
   // fold every panel: progress 0…1, target angle per panel (degrees), staggered by depth
   function pose(net, T, progress, angleOf) {
+    const raw = progress;
     if (T.settle) progress = clamp(progress / (1 - T.settle), 0, 1);   // the last stretch is kept for the paper settling (bags)
     const M = new Array(net.panels.length).fill(null);
     M[T.root] = I();
@@ -213,7 +214,12 @@ const Fold3D = (() => {
     }
     // panels that close a loop (fan triangles, block-bottom corners) are solved every frame, so they never tear away;
     // when that alone can't close the gap, the panel they hang from is moved too (a linked mechanism, e.g. a bag bottom)
-    if (T.relax && T.relax.length) relax(net, T, M, progress);
+    if (T.relaxTable) {   // linked mechanism: replay the path worked out when the model was built
+      const N = T.relaxTable.length - 1, x = clamp(raw, 0, 1) * N, i = Math.min(N - 1, Math.floor(x)), f = x - i, A = T.relaxTable[i], B = T.relaxTable[i + 1];
+      const th = A.map((a, k) => a + (B[k] - a) * f), isVar = new Map(T.relax.map((g, k) => [g, k]));
+      for (const g of T.order) { if (g === T.root || !M[g]) continue; const k = isVar.get(g), pn = net.panels[g];
+        M[g] = mul(M[T.par[g]], k === undefined ? T.L[g] : rotAbout(pn.axis.p, pn.axis.u, th[k] * D2R)); }
+    } else if (T.relax && T.relax.length) relax(net, T, M, progress);
     if (T.closeInfo && !T.relax) {
       const errOf = (g, ci, A) => [ci.h.a, ci.h.b].reduce((s, q) => { const p1 = apply(A, [q.x, q.y, 0]), p2 = apply(M[ci.o], [q.x, q.y, 0]); return s + Math.hypot(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]); }, 0);
       const solveLeaf = (g, ci, quick) => {
@@ -245,14 +251,17 @@ const Fold3D = (() => {
   // so that every crease edge stays joined while the angles stay as close as possible to the planned sequence
   // (Levenberg–Marquardt on: gaps along all creases that aren't in the fold tree + a soft pull to the staged angles)
   function relax(net, T, M, progress) {
-    const vars = T.relax, n = vars.length, th0 = vars.map(g => T.ang[g] || 0), W = 0.03;
-    let th = progress <= 0 ? th0.slice() : (T.relaxPrev && T.relaxPrev.length === n ? T.relaxPrev.slice() : th0.slice());
+    const vars = T.relax, n = vars.length, th0 = vars.map(g => T.ang[g] || 0), W = 0.03 + 1.5 * Math.pow(Math.max(0, 1 - progress / 0.35), 3);
+    // continuity: when the previous frame is close by in time, stay near it, so the paper never flips to another solution
+    const near = progress > 0 && T.relaxPrev && T.relaxPrev.length === n && Math.abs(progress - T.relaxP) < 0.03;
+    let th = near ? T.relaxPrev.slice() : th0.slice(); const prev = near ? T.relaxPrev.slice() : null, WP = 0.25;
     const isVar = new Map(vars.map((g, i) => [g, i]));
     const build = a => { const Q = M.slice(); for (const g of T.order) { if (g === T.root || !M[g]) continue; const i = isVar.get(g), pn = net.panels[g];
       Q[g] = mul(Q[T.par[g]], i === undefined ? T.L[g] : rotAbout(pn.axis.p, pn.axis.u, a[i] * D2R)); } return Q; };
     const res = a => { const Q = build(a), r = [];
       for (const h of T.loops) for (const q of [h.a, h.b]) { const p1 = apply(Q[h.f1], [q.x, q.y, 0]), p2 = apply(Q[h.f2], [q.x, q.y, 0]); r.push(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]); }
-      for (let i = 0; i < n; i++) r.push(W * (a[i] - th0[i])); return r; };
+      for (let i = 0; i < n; i++) r.push(W * (a[i] - th0[i]));
+      if (prev) for (let i = 0; i < n; i++) r.push(WP * (a[i] - prev[i])); return r; };
     const cost = r => r.reduce((s, x) => s + x * x, 0);
     let r = res(th), c = cost(r), mu = 1e-2;
     for (let it = 0; it < 20 && c > 1e-6; it++) {
@@ -268,7 +277,7 @@ const Fold3D = (() => {
       }
       if (!ok) break;
     }
-    T.relaxPrev = th; const Q = build(th); for (let i = 0; i < M.length; i++) M[i] = Q[i];
+    T.relaxPrev = th; T.relaxP = progress; const Q = build(th); for (let i = 0; i < M.length; i++) M[i] = Q[i];
   }
   function solveLin(A, b) {   // Gaussian elimination with partial pivoting
     const n = b.length;
@@ -335,6 +344,11 @@ const Fold3D = (() => {
       if (rules.relax) {
         T.relax = T.order.filter(g => g !== T.root && rules.relax(info(g), net, res.v));
         T.loops = net.hinges.filter(h => T.par[h.f1] !== h.f2 && T.par[h.f2] !== h.f1);   // creases the tree doesn't use
+        // work the mechanism's path out once, backwards from the finished shape, so it always ends exactly right
+        // and never jumps between solutions; playback then just reads it
+        if (T.relax.length) { const N = 160, tab = []; T.relaxPrev = null;
+          for (let i = N; i >= 0; i--) { pose(net, T, i / N, fin); tab[i] = T.relaxPrev.slice(); }
+          T.relaxTable = tab; }
       }
       parts.push({ P, net, T, angleOf: fin, upright: !!rules.upright, lid: rules.lid || null, settle: T.settle, deform: rules.deform ? rules.deform(net, res.v, T) : null });
     }
