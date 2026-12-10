@@ -648,6 +648,48 @@ const autoTrack = (h, net, v, fin) => {
   if (isDust(h, net)) return [[0.58, 0], [0.68, fin]];
   return [[0.64, 0], [0.74, 65], [0.78, 65], [0.92, fin]];                                       // major flaps half in while the tube is a parallelogram
 };
+// ---- paper bags ----
+const xr = p => { const xs = p.pts.map(q => q.x); return [Math.min(...xs), Math.max(...xs)]; };
+const yr = p => { const ys = p.pts.map(q => q.y); return [Math.min(...ys), Math.max(...ys)]; };
+// the bag tube: panels crossing the root's height band, left to right; a crease between two narrow panels is a gusset centre
+const bagTube = net => { if (net._bag) return net._bag;
+  const r = net.panels[net._root != null ? net._root : 0], [rt, rb] = yr(r), mid = (rt + rb) / 2;
+  const row = net.panels.filter(p => { const [a, b] = yr(p); return a < mid && b > mid; }).sort((a, b) => a.c.x - b.c.x);
+  const wmax = Math.max(...row.map(p => xr(p)[1] - xr(p)[0])), narrow = p => xr(p)[1] - xr(p)[0] < wmax * 0.75;
+  const centres = [];
+  for (let i = 0; i + 1 < row.length; i++) if (!row[i].glue && narrow(row[i]) && narrow(row[i + 1])) centres.push(xr(row[i])[1]);
+  return net._bag = { top: rt, bot: Math.max(...row.map(p => yr(p)[1])), centre: x => centres.some(c => Math.abs(c - x) < 0.5), narrow, wmax }; };
+const bagRoot = net => { const i = cartonRoot(net); net._root = i; return i; };
+const diagonalH = h => !h.vertical && !h.horizontal;
+const bagLayer = (t, k) => Math.atan(1.5 * t * k / 40) / D2R;
+const bagAngle = (h, net, v) => {
+  const B = bagTube(net), y = h.child.c.y, x = h.axis.p.x, t = 0.2;
+  if (y < B.top) return h.horizontal ? 180 : B.centre(x) ? 0 : -90;                   // turned-over top strip follows the walls, mirrored
+  if (y < B.bot) return h.vertical ? (B.centre(x) ? 0 : 90) : 0;                  // wall corners; gusset centres and flat-pack creases stay open
+  if (diagonalH(h) || h.vertical) return 180;                                         // block-bottom corner triangles and the gusset pieces they carry
+  if (B.narrow(h.parent)) return 90 + bagLayer(t, 2);                                // gusset bottoms, innermost
+  return h.glue || h.child.c.x < xr(net.panels[net._root])[0] ? 90 : 90 + bagLayer(t, 1);   // front flap (with glue) closes last, outside
+};
+const bagStage = (h, net) => { const B = bagTube(net), y = h.child.c.y;
+  if (y < B.top) return 0;
+  if (y < B.bot) return h.glue ? 1 : 2;
+  if (diagonalH(h) || h.vertical) return 5;
+  if (B.narrow(h.parent)) return 3;
+  return h.glue || h.child.c.x < xr(net.panels[net._root])[0] ? 6 : 4; };
+// gift bag: same tube and bottom logic; the top flap closes over the opening like a lid, last
+const giftAngle = (h, net, v) => h.child.c.y < bagTube(net).top && h.horizontal ? 90 : bagAngle(h, net, v);
+const giftStage = (h, net) => h.child.c.y < bagTube(net).top && h.horizontal ? 7 : bagStage(h, net);
+// tent bag: stands on its base; front and back lean in until their top edges meet, the side wings fold into the
+// side faces and the fan triangles tuck inside (their angles are designed to take up exactly that lean)
+const tentAngle = (h, net) => {
+  const base = net.panels[net._root], D = yr(base)[1] - yr(base)[0];
+  if (h.horizontal && h.parentIsRoot) { const Hc = yr(h.child)[1] - yr(h.child)[0]; return 90 + Math.asin(Math.min(1, D / 2 / Hc)) / D2R; }
+  if (h.vertical) return h.parentIsRoot ? 90 : 180;      // base wings form the sides; front/back wings lie flat inside their walls, holes lined up
+  return 90; };            // fan triangles: solved by 'close'
+const tentStage = h => h.horizontal && h.parentIsRoot ? 1 : h.vertical ? (h.parentIsRoot ? 1 : 0) : 1;   // wall wings fold flat first, then everything rises together
+const tentRoot = net => { const n = p => net.hinges.filter(h => h.f1 === p.idx || h.f2 === p.idx).length;
+  const i = net.panels.reduce((a, b) => n(b) > n(a) || (n(b) === n(a) && b.A > a.A) ? b : a).idx; net._root = i; return i; };
+const BAG3D = { upright: true, root: bagRoot, angle: bagAngle, stage: bagStage };
 const FOLD3D = {
   rte: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, rte_sw: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, ste: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
   ste_back: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, snap: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, track: snapTrack },
@@ -658,6 +700,9 @@ const FOLD3D = {
   lid_tray: { parts: { Base: { stage: trayStage }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_tube: { parts: { Base: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_dw: { parts: { Base: { stage: trayStage, angle: dwAngle }, Lid: { stage: trayStage, angle: dwAngle, lid: { flip: true } } } },
+  bag_gift: { upright: true, root: bagRoot, angle: giftAngle, stage: giftStage },
+  bag_tent: { root: tentRoot, angle: tentAngle, stage: tentStage, close: h => !h.vertical && !h.horizontal },
+  bag: BAG3D, bag_slit: BAG3D, bag_die: BAG3D, bag_loop: BAG3D, bag_flat: BAG3D, bag_scal: BAG3D,
   lid_poly: { parts: { Base: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0 },
                        Lid: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0, lid: { flip: true, match: true } } } },
   lid_coffin: { parts: { Base: { stage: trayStage, angle: polyFlapAngle }, Lid: { stage: trayStage, angle: polyFlapAngle, lid: { flip: true } } } },

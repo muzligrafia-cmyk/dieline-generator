@@ -250,7 +250,25 @@ const Fold3D = (() => {
         T.track = net.panels.map((_, g) => { if (g === T.root) return null; const k = rules.track(info(g), net, res.v, angleOf(g)); if (!k) return null;
           const keys = [[0, 0], ...k.map(([u, a]) => [u * W, a])]; return keys; });
       }
-      parts.push({ P, net, T, angleOf, upright: !!rules.upright, lid: rules.lid || null });
+      // folds marked 'close': search the angle at which the panel's other crease meets the neighbour it is attached to
+      // on the far side (e.g. a tent bag's fan triangles end at an in-between angle that only the geometry decides)
+      let fin = angleOf;
+      if (rules.close) {
+        const solved = {}; fin = g => solved[g] !== undefined ? solved[g] : angleOf(g);
+        for (const g of T.order) {
+          if (g === T.root || !rules.close(info(g), net, res.v)) continue;
+          const hz = net.hinges.find(h => (h.f1 === g || h.f2 === g) && (h.f1 === g ? h.f2 : h.f1) !== T.par[g] && T.par[h.f1 === g ? h.f2 : h.f1] !== g);
+          if (!hz) continue;
+          const o = hz.f1 === g ? hz.f2 : hz.f1;
+          const err = a => { solved[g] = a; const M = pose(net, T, 1, fin);
+            return [hz.a, hz.b].reduce((s, q) => { const p1 = apply(M[g], [q.x, q.y, 0]), p2 = apply(M[o], [q.x, q.y, 0]); return s + Math.hypot(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]); }, 0); };
+          let best = 0, be = Infinity;
+          for (let a = -180; a <= 180; a += 2) { const e = err(a); if (e < be) { be = e; best = a; } }
+          for (let st = 1; st > 0.01; st /= 2) for (const a of [best - st, best + st]) { const e = err(a); if (e < be) { be = e; best = a; } }
+          solved[g] = best;
+        }
+      }
+      parts.push({ P, net, T, angleOf: fin, upright: !!rules.upright, lid: rules.lid || null });
     }
     return parts;
   }
