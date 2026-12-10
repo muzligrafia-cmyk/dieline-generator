@@ -169,3 +169,11 @@ body.mode3d #view,body.mode3d #warn,body.mode3d #status,body.mode3d #zIn,body.mo
 
 /* the drawing never takes part in text selection, so panning doesn't highlight the measurement labels */
 #view, #view text, .ann { -webkit-user-select: none; user-select: none; }
+
+/* dieline thumbnails in the template list */
+.tpl .thumb{flex:none;width:58px;height:44px;border-radius:4px;background:var(--panel, #fff);border:1px solid var(--border);padding:2px;box-sizing:border-box;overflow:visible}
+.tpl .thumb path{fill:none;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+.tpl .thumb .tc{stroke:var(--text);stroke-width:1}
+.tpl .thumb .ts{stroke:#e0393e;stroke-width:0.8;opacity:.85}
+.tpl .thumb .tg{fill:#ffcc00;opacity:.45;stroke:none}
+.tpl{gap:10px}

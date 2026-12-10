@@ -91,19 +91,37 @@ function renderLeft() {
   const list = document.createElement('div'); list.id = 'tplList'; el.appendChild(list);
   renderList();
 }
+// small drawing of each template's (or saved base's) own dieline, made with its own settings; cached
+const THUMBS = new Map();
+function thumbSVG(st) {
+  const key = JSON.stringify(st);
+  if (THUMBS.has(key)) return THUMBS.get(key);
+  let svg = '';
+  try {
+    const res = build(st), b = res.bounds, m = Math.max(b.w, b.h) * 0.04;
+    let paths = '';
+    for (const P of res.parts) {
+      for (const g of P.glue) paths += `<path class="tg" d="${g.svg()}"/>`;
+      for (const q of [...P.score, ...P.perf]) paths += `<path class="ts" d="${q.svg()}"/>`;
+      for (const q of [P.outline, ...P.cut, ...P.inner]) paths += `<path class="tc" d="${q.svg()}"/>`;
+    }
+    svg = `<svg class="thumb" viewBox="${(b.x - m).toFixed(2)} ${(b.y - m).toFixed(2)} ${(b.w + 2 * m).toFixed(2)} ${(b.h + 2 * m).toFixed(2)}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${paths}</svg>`;
+  } catch (e) { svg = '<svg class="thumb" viewBox="0 0 1 1"></svg>'; }
+  THUMBS.set(key, svg); return svg;
+}
 function itemButton(it) {
   const b = document.createElement('button');
   if (it.t) {
     const t = it.t;
     b.className = 'tpl' + (state.tplId === t.id && !state.baseId ? ' on' : '');
     const extra = [t.sub, ui.codes ? `<span class="code">${codeOf(t)}</span>` : ''].filter(Boolean).join(' · ');
-    b.innerHTML = `<span class="nm">${t.name}${extra ? `<small>${extra}</small>` : ''}</span>`;
+    b.innerHTML = thumbSVG({ tplId: t.id, t: t.t, dimsMode: 'inside', values: {} }) + `<span class="nm">${t.name}${extra ? `<small>${extra}</small>` : ''}</span>`;
     b.onclick = () => { state = freshState(t.id); saveLast(); renderAll(true); };
   } else {
     const bs = it.b, T = TPLMAP[bs.tplId];
     b.className = 'tpl' + (state.baseId === bs.id ? ' on' : '');
     const code = ui.codes ? ` · <span class="code">${codeOf(T, Object.assign(defaultsV(T), bs.values, { mirror: !!bs.mirror }))}</span>` : '';
-    b.innerHTML = `<span class="nm">${esc(bs.name)}<small>${T.name}${code}</small></span><span class="del" title="Delete this base">×</span>`;
+    b.innerHTML = thumbSVG({ tplId: bs.tplId, t: bs.t, dimsMode: bs.dimsMode, values: bs.values, mirror: !!bs.mirror }) + `<span class="nm">${esc(bs.name)}<small>${T.name}${code}</small></span><span class="del" title="Delete this base">×</span>`;
     b.onclick = e => {
       if (e.target.classList.contains('del')) { confirmDelete(bs); return; }
       state = { tplId: bs.tplId, baseId: bs.id, t: bs.t, dimsMode: bs.dimsMode, values: JSON.parse(JSON.stringify(bs.values)), mirror: !!bs.mirror };
