@@ -121,6 +121,12 @@ const Viewer3D = (() => {
         const amt = part.bend || 0;
         // stiff pieces (a gift bag's flap) don't bend: they ride along with the point where they're creased on
         let shift = null;
+        if (amt > 0 && part.deform.rigidMat && part.deform.rigid.has(m.i)) {   // stiff piece with its own motion: move it whole
+          const B = part.deform.rigidMat(m.i, A, amt), mv = (src, attr) => { const d = attr.array; for (let k = 0; k < src.length; k += 3) { const x = src[k], y = src[k + 1], z = src[k + 2];
+            d[k] = B[0] * x + B[1] * y + B[2] * z + B[3]; d[k + 1] = B[4] * x + B[5] * y + B[6] * z + B[7]; d[k + 2] = B[8] * x + B[9] * y + B[10] * z + B[11]; } attr.needsUpdate = true; };
+          mv(m.orig, m.mesh.geometry.attributes.position); m.mesh.geometry.computeVertexNormals(); m.mesh.geometry.computeBoundingBox(); mv(m.lorig, m.lines.geometry.attributes.position);
+          m.group.matrix.identity(); continue;
+        }
         if (amt > 0 && part.deform.rigid && part.deform.rigid.has(m.i)) { const q = part.net.panels[m.i].axis.p, X0 = A[0] * q.x + A[1] * q.y + A[3], Y0 = A[4] * q.x + A[5] * q.y + A[7], Z0 = A[8] * q.x + A[9] * q.y + A[11];
           const d = part.deform(X0, Y0, Z0, amt); shift = [d[0] - X0, d[1] - Y0, d[2] - Z0]; }
         const go = (src, attr) => { const d = attr.array;

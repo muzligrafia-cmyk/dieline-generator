@@ -686,13 +686,14 @@ const bagStage = (h, net) => { const B = bagTube(net), y = h.child.c.y, x = h.ax
   if (y < B.bot) return h.glue ? 1 : 2;
   return 3; };                                                        // the block bottom closes as one movement
 // paper bags aren't boxes: once folded, the gussets cave in towards the top and the front and back lean together
-const bagDeform = net => { const B = bagTube(net), r = net.panels[net._root], [x0, x1] = xr(r), H = B.bot - B.top;
+const bagDeform = (net, kk) => { const B = bagTube(net), r = net.panels[net._root], [x0, x1] = xr(r), H = B.bot - B.top;
   const gw = B.gw;
-  const zc = gw, k = 0.42;
-  return (X, Y, Z, a) => { const h = clamp((B.bot - Y) / H, 0, 1), f = Math.pow(h, 1.6), u = (Z - zc) / zc, s = zc * (1 - a * k * f);
+  const zc = gw, k = kk || 0.42, P = 1.6;
+  const f = (X, Y, Z, a) => { const h = clamp((B.bot - Y) / H, 0, 1), f = Math.pow(h, P), u = (Z - zc) / zc, s = zc * (1 - a * k * f);
     const din = Math.sqrt(Math.max(0, zc * zc - s * s)) * (1 - Math.min(1, Math.abs(u)));
     const w0 = Math.max(0, 1 - Math.abs(X - x0) / 3), w1 = Math.max(0, 1 - Math.abs(X - x1) / 3);
-    return [X + din * (w0 - w1), Y, zc + u * s]; }; };
+    return [X + din * (w0 - w1), Y, zc + u * s]; };
+  f.info = { zc, k, P, H, top: B.top, bot: B.bot }; return f; };
 // gift bag: same tube and bottom logic; the top flap closes over the opening like a lid, last
 const giftAngle = (h, net, v) => h.child.c.y < bagTube(net).top && h.horizontal ? 90 : bagAngle(h, net, v);
 const giftStage = (h, net) => h.child.c.y < bagTube(net).top && h.horizontal ? 7 : bagStage(h, net);
@@ -718,7 +719,14 @@ const FOLD3D = {
   lid_tube: { parts: { Base: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_dw: { parts: { Base: { stage: trayStage, angle: dwAngle }, Lid: { stage: trayStage, angle: dwAngle, lid: { flip: true } } } },
   bag_gift: { upright: true, root: bagRoot, angle: giftAngle, stage: giftStage, skip: bagSkip, close: bagClose, relax: inBottom, settle: 0.15,
-    deform: net => { const f = bagDeform(net), B = bagTube(net); f.rigid = new Set(net.panels.filter(p => p.axis && p.c.y < B.top).map(p => p.idx)); return f; } },
+    deform: net => { const f = bagDeform(net, 1), B = bagTube(net), I = f.info; f.rigid = new Set(net.panels.filter(p => p.axis && p.c.y < B.top).map(p => p.idx));
+      // the stiff flap swings on from lying across the top to lying down the back wall, following the shut top edge
+      f.rigidMat = (i, A, a) => { const q = net.panels[i].axis.p, hp = [A[0] * q.x + A[1] * q.y + A[3], A[4] * q.x + A[5] * q.y + A[7], A[8] * q.x + A[9] * q.y + A[11]];
+        const np = f(hp[0], hp[1], hp[2], a), m = I.zc * I.k * I.P / I.H, th = a * (Math.PI / 2 - Math.atan(m)), c = Math.cos(th), s = Math.sin(th);
+        const R = [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0], mulM = (X, Y) => [0, 1, 2].flatMap(r => [0, 1, 2, 3].map(k => X[r * 4] * Y[k] + X[r * 4 + 1] * Y[4 + k] + X[r * 4 + 2] * Y[8 + k] + (k === 3 ? X[r * 4 + 3] : 0)));
+        const toO = [1, 0, 0, -hp[0], 0, 1, 0, -hp[1], 0, 0, 1, -hp[2]], back = [1, 0, 0, np[0], 0, 1, 0, np[1], 0, 0, 1, np[2] - 0.5 * a];
+        return mulM(back, mulM(R, mulM(toO, A))); };
+      return f; } },
   bag_tent: { root: tentRoot, angle: tentAngle, stage: tentStage, close: h => !h.vertical && !h.horizontal, relax: h => !(h.horizontal && h.parentIsRoot) },
   bag: BAG3D, bag_slit: BAG3D, bag_die: BAG3D, bag_loop: BAG3D, bag_flat: BAG3D, bag_scal: BAG3D,
   lid_poly: { parts: { Base: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0 },
