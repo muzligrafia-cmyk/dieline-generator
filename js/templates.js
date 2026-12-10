@@ -670,12 +670,27 @@ const bagAngle = (h, net, v) => {
   if (B.narrow(h.parent)) return 90 + bagLayer(t, 2);                                // gusset bottoms, innermost
   return h.glue || h.child.c.x < xr(net.panels[net._root])[0] ? 90 : 90 + bagLayer(t, 1);   // front flap (with glue) closes last, outside
 };
-const bagStage = (h, net) => { const B = bagTube(net), y = h.child.c.y;
-  if (y < B.top) return 0;
+const inBottom = (h, net) => h.child.c.y > bagTube(net).bot;
+// the block bottom: corner triangles hang from the gusset bottoms and are re-attached to the flaps every frame
+const bagSkip = (h, net) => { const B = bagTube(net), P = net.panels, f = P[h.f1], g = P[h.f2];
+  if (f.c.y <= B.bot || g.c.y <= B.bot) return false;
+  const dx = Math.abs(h.b.x - h.a.x), dy = Math.abs(h.b.y - h.a.y);
+  return (dx > 0.5 && dy > 0.5) || (dx < 0.5 && B.centre(h.a.x)); };
+const bagClose = (h, net) => inBottom(h, net) && h.vertical;
+const bagStage = (h, net) => { const B = bagTube(net), y = h.child.c.y, x = h.axis.p.x;
+  const mid = (B.top + B.bot) / 2, glueX = (net.panels.find(p => p.glue && yr(p)[0] < mid && yr(p)[1] > mid) || { pts: [{ x: -1e9, y: 0 }] });
+  const seam = Math.abs(xr(glueX)[1] - x) < 0.5;
+  if (y < B.top) return h.horizontal ? 0 : seam ? 1 : 2;              // the strip folds down in one piece, then follows the walls
   if (y < B.bot) return h.glue ? 1 : 2;
-  if (diagonalH(h) || h.vertical) return 5;
-  if (B.narrow(h.parent)) return 3;
-  return h.glue || h.child.c.x < xr(net.panels[net._root])[0] ? 6 : 4; };
+  return 3; };                                                        // the block bottom closes as one movement
+// paper bags aren't boxes: once folded, the gussets cave in towards the top and the front and back lean together
+const bagDeform = net => { const B = bagTube(net), r = net.panels[net._root], [x0, x1] = xr(r), H = B.bot - B.top;
+  const gw = Math.min(...net.panels.filter(p => !p.glue && yr(p)[0] < B.top + 1 && yr(p)[1] > B.top + 5 && B.narrow(p)).map(p => xr(p)[1] - xr(p)[0]));
+  const zc = gw, k = 0.42;
+  return (X, Y, Z, a) => { const h = clamp((B.bot - Y) / H, 0, 1), f = Math.pow(h, 1.6), u = (Z - zc) / zc, s = zc * (1 - a * k * f);
+    const din = Math.sqrt(Math.max(0, zc * zc - s * s)) * (1 - Math.min(1, Math.abs(u)));
+    const w0 = Math.max(0, 1 - Math.abs(X - x0) / 3), w1 = Math.max(0, 1 - Math.abs(X - x1) / 3);
+    return [X + din * (w0 - w1), Y, zc + u * s]; }; };
 // gift bag: same tube and bottom logic; the top flap closes over the opening like a lid, last
 const giftAngle = (h, net, v) => h.child.c.y < bagTube(net).top && h.horizontal ? 90 : bagAngle(h, net, v);
 const giftStage = (h, net) => h.child.c.y < bagTube(net).top && h.horizontal ? 7 : bagStage(h, net);
@@ -689,7 +704,7 @@ const tentAngle = (h, net) => {
 const tentStage = h => h.horizontal && h.parentIsRoot ? 1 : h.vertical ? (h.parentIsRoot ? 1 : 0) : 1;   // wall wings fold flat first, then everything rises together
 const tentRoot = net => { const n = p => net.hinges.filter(h => h.f1 === p.idx || h.f2 === p.idx).length;
   const i = net.panels.reduce((a, b) => n(b) > n(a) || (n(b) === n(a) && b.A > a.A) ? b : a).idx; net._root = i; return i; };
-const BAG3D = { upright: true, root: bagRoot, angle: bagAngle, stage: bagStage };
+const BAG3D = { upright: true, root: bagRoot, angle: bagAngle, stage: bagStage, skip: bagSkip, close: bagClose, relax: inBottom, settle: 0.15, deform: bagDeform };
 const FOLD3D = {
   rte: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, rte_sw: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, ste: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer },
   ste_back: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, snap: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer, track: snapTrack },
@@ -700,8 +715,8 @@ const FOLD3D = {
   lid_tray: { parts: { Base: { stage: trayStage }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_tube: { parts: { Base: { upright: true, root: cartonRoot, stage: cartonStage, layer: cartonLayer }, Lid: { stage: trayStage, lid: { flip: true } } } },
   lid_dw: { parts: { Base: { stage: trayStage, angle: dwAngle }, Lid: { stage: trayStage, angle: dwAngle, lid: { flip: true } } } },
-  bag_gift: { upright: true, root: bagRoot, angle: giftAngle, stage: giftStage },
-  bag_tent: { root: tentRoot, angle: tentAngle, stage: tentStage, close: h => !h.vertical && !h.horizontal },
+  bag_gift: { upright: true, root: bagRoot, angle: giftAngle, stage: giftStage, skip: bagSkip, close: bagClose, relax: inBottom, settle: 0.15, deform: bagDeform },
+  bag_tent: { root: tentRoot, angle: tentAngle, stage: tentStage, close: h => !h.vertical && !h.horizontal, relax: h => !(h.horizontal && h.parentIsRoot) },
   bag: BAG3D, bag_slit: BAG3D, bag_die: BAG3D, bag_loop: BAG3D, bag_flat: BAG3D, bag_scal: BAG3D,
   lid_poly: { parts: { Base: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0 },
                        Lid: { root: polyRoot, stage: polyBoxStage, angle: polyBoxAngle, layer: () => 0, lid: { flip: true, match: true } } } },

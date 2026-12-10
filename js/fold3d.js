@@ -138,15 +138,16 @@ const Fold3D = (() => {
   }
 
   // --- fold tree ---
-  function tree(net, rootIdx) {
+  function tree(net, rootIdx, skip) {
     const { panels, hinges } = net, n = panels.length;
     const root = rootIdx ?? panels.reduce((a, b) => b.A > a.A ? b : a).idx;
     const par = new Array(n).fill(-1), depth = new Array(n).fill(-1), via = new Array(n).fill(null), order = [root];
     depth[root] = 0;
-    for (let qi = 0; qi < order.length; qi++) {
+    // hinges the rules ask to avoid are only used when nothing else reaches a panel
+    for (const pass of skip ? [true, false] : [false]) for (let qi = 0; qi < order.length; qi++) {
       const f = order[qi];
       // longer hinges first so walls attach before small flaps
-      const hs = hinges.filter(h => h.f1 === f || h.f2 === f).sort((a, b) => b.len - a.len);
+      const hs = hinges.filter(h => (h.f1 === f || h.f2 === f) && !(pass && skip(h))).sort((a, b) => b.len - a.len);
       for (const h of hs) { const g = h.f1 === f ? h.f2 : h.f1; if (depth[g] >= 0) continue; depth[g] = depth[f] + 1; par[g] = f; via[g] = h; order.push(g); }
     }
     // orient each hinge axis so that a positive angle swings the child to +z
@@ -182,6 +183,7 @@ const Fold3D = (() => {
 
   // fold every panel: progress 0…1, target angle per panel (degrees), staggered by depth
   function pose(net, T, progress, angleOf) {
+    if (T.settle) progress = clamp(progress / (1 - T.settle), 0, 1);   // the last stretch is kept for the paper settling (bags)
     const M = new Array(net.panels.length).fill(null);
     M[T.root] = I();
     // every fold belongs to a stage; stages run one after the other (slightly overlapping)
@@ -196,18 +198,84 @@ const Fold3D = (() => {
       if (tk) {   // keyframes [[time, angle], …] on the whole-animation clock, smoothed between keys
         let a = tk[0][1];
         for (let i = 1; i < tk.length; i++) { const [t0, a0] = tk[i - 1], [t1, a1] = tk[i]; if (progress >= t1) { a = a1; continue; } if (progress > t0) { let e = (progress - t0) / (t1 - t0); e = e * e * (3 - 2 * e); a = a0 + (a1 - a0) * e; } break; }
-        M[g] = mul(M[T.par[g]], rotAbout(pnl.axis.p, pnl.axis.u, a * D2R)); continue;
+        (T.ang || (T.ang = []))[g] = a; (T.L || (T.L = []))[g] = rotAbout(pnl.axis.p, pnl.axis.u, a * D2R); M[g] = mul(M[T.par[g]], T.L[g]); continue;
       }
       const s = stages.indexOf(T.stage[g]) * step;
       let k = clamp((pr - s) / win, 0, 1); k = k * k * (3 - 2 * k);
       // overshoot: swing past the target and settle back (snap-lock flaps); bump: fold part-way and back (auto-bottom diagonals)
       const os = T.over ? T.over[g] : 0, bp = T.bump ? T.bump[g] : 0;
       const ang = (angleOf(g) * k + os * Math.pow(Math.sin(Math.PI * k), 2) * k * 1.6 + bp * Math.sin(Math.PI * k)) * D2R;
+      (T.ang || (T.ang = []))[g] = ang / D2R;
       // flat (180°) folds: lift the panel by whole board thicknesses so stacked layers don't pass through each other
       const lift = (T.lift && T.lift[g]) ? T.lift[g] * (T.t || 0.3) * k : 0;
-      M[g] = mul(M[T.par[g]], lift ? mul([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, lift], rotAbout(pnl.axis.p, pnl.axis.u, ang)) : rotAbout(pnl.axis.p, pnl.axis.u, ang));
+      (T.L || (T.L = []))[g] = lift ? mul([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, lift], rotAbout(pnl.axis.p, pnl.axis.u, ang)) : rotAbout(pnl.axis.p, pnl.axis.u, ang);
+      M[g] = mul(M[T.par[g]], T.L[g]);
+    }
+    // panels that close a loop (fan triangles, block-bottom corners) are solved every frame, so they never tear away;
+    // when that alone can't close the gap, the panel they hang from is moved too (a linked mechanism, e.g. a bag bottom)
+    if (T.relax && T.relax.length) relax(net, T, M, progress);
+    if (T.closeInfo && !T.relax) {
+      const errOf = (g, ci, A) => [ci.h.a, ci.h.b].reduce((s, q) => { const p1 = apply(A, [q.x, q.y, 0]), p2 = apply(M[ci.o], [q.x, q.y, 0]); return s + Math.hypot(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]); }, 0);
+      const solveLeaf = (g, ci, quick) => {
+        const pnl = net.panels[g], P = M[T.par[g]], at = a => mul(P, rotAbout(pnl.axis.p, pnl.axis.u, a * D2R)), err = a => errOf(g, ci, at(a));
+        let best = ci.prev, be = err(best);
+        const scan = (from, to, st) => { for (let a = from; a <= to; a += st) { const e = err(a); if (e < be - 1e-9) { be = e; best = a; } } };
+        scan(best - 30, best + 30, quick ? 6 : 2); if (be > 1 && !quick) scan(-180, 180, 3);
+        for (let st = quick ? 2 : 1; st > (quick ? 0.2 : 0.01); st /= 2) for (const a of [best - st, best + st]) { const e = err(a); if (e < be) { be = e; best = a; } }
+        ci.prev = best; M[g] = at(best); return be; };
+      const groups = new Map();
+      for (const [g, ci] of T.closeInfo) { if (!M[T.par[g]] || !M[ci.o]) continue; const p = T.par[g]; (groups.get(p) || groups.set(p, []).get(p)).push([g, ci]); }
+      for (const [p, list] of groups) {
+        let tot = list.reduce((s, [g, ci]) => s + solveLeaf(g, ci, false), 0);
+        if (tot <= 0.5 || !T.closeParent || p === T.root || !T.ang) continue;
+        const pp = net.panels[p], PP = M[T.par[p]], a0 = T.ang[p];
+        const kidsOK = T.order.every(i => T.par[i] !== p || T.closeInfo.has(i));   // only move a parent that carries nothing but closing panels
+        if (!kidsOK) continue;
+        const tryB = b => { M[p] = mul(PP, rotAbout(pp.axis.p, pp.axis.u, b * D2R)); return list.reduce((s, [g, ci]) => s + solveLeaf(g, ci, true), 0); };
+        let bb = a0, be = tot;
+        for (let b = a0 - 90; b <= a0 + 90; b += 4) { const e = tryB(b); if (e < be) { be = e; bb = b; } }
+        for (let st = 2; st > 0.05; st /= 2) for (const b of [bb - st, bb + st]) { const e = tryB(b); if (e < be) { be = e; bb = b; } }
+        M[p] = mul(PP, rotAbout(pp.axis.p, pp.axis.u, bb * D2R)); for (const [g, ci] of list) solveLeaf(g, ci, false);
+      }
     }
     return M;
+  }
+
+  // linked mechanisms (a bag's block bottom, a tent's wings): the chosen creases are adjusted together, every frame,
+  // so that every crease edge stays joined while the angles stay as close as possible to the planned sequence
+  // (Levenberg–Marquardt on: gaps along all creases that aren't in the fold tree + a soft pull to the staged angles)
+  function relax(net, T, M, progress) {
+    const vars = T.relax, n = vars.length, th0 = vars.map(g => T.ang[g] || 0), W = 0.03;
+    let th = progress <= 0 ? th0.slice() : (T.relaxPrev && T.relaxPrev.length === n ? T.relaxPrev.slice() : th0.slice());
+    const isVar = new Map(vars.map((g, i) => [g, i]));
+    const build = a => { const Q = M.slice(); for (const g of T.order) { if (g === T.root || !M[g]) continue; const i = isVar.get(g), pn = net.panels[g];
+      Q[g] = mul(Q[T.par[g]], i === undefined ? T.L[g] : rotAbout(pn.axis.p, pn.axis.u, a[i] * D2R)); } return Q; };
+    const res = a => { const Q = build(a), r = [];
+      for (const h of T.loops) for (const q of [h.a, h.b]) { const p1 = apply(Q[h.f1], [q.x, q.y, 0]), p2 = apply(Q[h.f2], [q.x, q.y, 0]); r.push(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]); }
+      for (let i = 0; i < n; i++) r.push(W * (a[i] - th0[i])); return r; };
+    const cost = r => r.reduce((s, x) => s + x * x, 0);
+    let r = res(th), c = cost(r), mu = 1e-2;
+    for (let it = 0; it < 20 && c > 1e-6; it++) {
+      const J = []; for (let j = 0; j < n; j++) { const a = th.slice(); a[j] += 0.5; const rj = res(a); J.push(rj.map((x, k) => (x - r[k]) / 0.5)); }
+      const A = [], b = [];
+      for (let i = 0; i < n; i++) { A.push([]); b.push(-J[i].reduce((s, x, k) => s + x * r[k], 0)); for (let j = 0; j < n; j++) A[i].push(J[i].reduce((s, x, k) => s + x * J[j][k], 0)); }
+      let ok = false;
+      for (let tries = 0; tries < 6 && !ok; tries++) {
+        const S = A.map((row, i) => row.map((x, j) => x + (i === j ? mu * (1 + A[i][i]) : 0))), d = solveLin(S, b.slice());
+        if (!d) { mu *= 10; continue; }
+        const a = th.map((x, i) => x + Math.max(-20, Math.min(20, d[i]))), r2 = res(a), c2 = cost(r2);
+        if (c2 < c) { th = a; r = r2; c = c2; mu = Math.max(1e-6, mu / 3); ok = true; } else mu *= 5;
+      }
+      if (!ok) break;
+    }
+    T.relaxPrev = th; const Q = build(th); for (let i = 0; i < M.length; i++) M[i] = Q[i];
+  }
+  function solveLin(A, b) {   // Gaussian elimination with partial pivoting
+    const n = b.length;
+    for (let i = 0; i < n; i++) { let p = i; for (let k = i + 1; k < n; k++) if (Math.abs(A[k][i]) > Math.abs(A[p][i])) p = k;
+      if (Math.abs(A[p][i]) < 1e-12) return null; [A[i], A[p]] = [A[p], A[i]]; [b[i], b[p]] = [b[p], b[i]];
+      for (let k = i + 1; k < n; k++) { const f = A[k][i] / A[i][i]; for (let j = i; j < n; j++) A[k][j] -= f * A[i][j]; b[k] -= f * b[i]; } }
+    const x = new Array(n); for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let j = i + 1; j < n; j++) s -= A[i][j] * x[j]; x[i] = s / A[i][i]; } return x;
   }
 
   // ready-to-use model for one built dieline: every part analysed, tree + angle rules attached
@@ -217,7 +285,7 @@ const Fold3D = (() => {
       const rules = (allRules.parts && (allRules.parts[P.name] || allRules.parts['*'])) || allRules;   // per-part rules (e.g. base vs lid)
       const net = analyse(P); if (!net || !net.panels.length) continue;
       const rootIdx = rules.root ? rules.root(net, res.v) : undefined;
-      const T = tree(net, rootIdx);
+      const T = tree(net, rootIdx, rules.skip ? h => rules.skip(h, net, res.v) : null);
       // small flaps that end up glued against another panel get a touch more angle (≈ one board thickness),
       // so they sit on the inside surface instead of poking through it
       const t = Math.max(0.1, +res.t || 0.3), isLeaf = g => !T.par.some((p, i) => p === g && i !== g);
@@ -250,25 +318,25 @@ const Fold3D = (() => {
         T.track = net.panels.map((_, g) => { if (g === T.root) return null; const k = rules.track(info(g), net, res.v, angleOf(g)); if (!k) return null;
           const keys = [[0, 0], ...k.map(([u, a]) => [u * W, a])]; return keys; });
       }
-      // folds marked 'close': search the angle at which the panel's other crease meets the neighbour it is attached to
-      // on the far side (e.g. a tent bag's fan triangles end at an in-between angle that only the geometry decides)
+      // folds marked 'close' (leaf panels only): the angle is whatever makes the panel's other crease meet its neighbour
       let fin = angleOf;
       if (rules.close) {
-        const solved = {}; fin = g => solved[g] !== undefined ? solved[g] : angleOf(g);
+        T.closeInfo = new Map();
         for (const g of T.order) {
-          if (g === T.root || !rules.close(info(g), net, res.v)) continue;
-          const hz = net.hinges.find(h => (h.f1 === g || h.f2 === g) && (h.f1 === g ? h.f2 : h.f1) !== T.par[g] && T.par[h.f1 === g ? h.f2 : h.f1] !== g);
-          if (!hz) continue;
-          const o = hz.f1 === g ? hz.f2 : hz.f1;
-          const err = a => { solved[g] = a; const M = pose(net, T, 1, fin);
-            return [hz.a, hz.b].reduce((s, q) => { const p1 = apply(M[g], [q.x, q.y, 0]), p2 = apply(M[o], [q.x, q.y, 0]); return s + Math.hypot(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]); }, 0); };
-          let best = 0, be = Infinity;
-          for (let a = -180; a <= 180; a += 2) { const e = err(a); if (e < be) { be = e; best = a; } }
-          for (let st = 1; st > 0.01; st /= 2) for (const a of [best - st, best + st]) { const e = err(a); if (e < be) { be = e; best = a; } }
-          solved[g] = best;
+          if (g === T.root || !isLeaf(g) || !rules.close(info(g), net, res.v)) continue;
+          const hz = net.hinges.find(h => (h.f1 === g || h.f2 === g) && (h.f1 === g ? h.f2 : h.f1) !== T.par[g]);
+          if (hz) T.closeInfo.set(g, { o: hz.f1 === g ? hz.f2 : hz.f1, h: hz, prev: 0 });
         }
+        pose(net, T, 1, angleOf); const fa = new Map([...T.closeInfo].map(([g, c]) => [g, c.prev]));
+        for (const c of T.closeInfo.values()) c.prev = 0;
+        fin = g => fa.has(g) ? fa.get(g) : angleOf(g);
       }
-      parts.push({ P, net, T, angleOf: fin, upright: !!rules.upright, lid: rules.lid || null });
+      T.settle = rules.settle || 0; T.closeParent = !!rules.closeParent;
+      if (rules.relax) {
+        T.relax = T.order.filter(g => g !== T.root && rules.relax(info(g), net, res.v));
+        T.loops = net.hinges.filter(h => T.par[h.f1] !== h.f2 && T.par[h.f2] !== h.f1);   // creases the tree doesn't use
+      }
+      parts.push({ P, net, T, angleOf: fin, upright: !!rules.upright, lid: rules.lid || null, settle: T.settle, deform: rules.deform ? rules.deform(net, res.v, T) : null });
     }
     return parts;
   }

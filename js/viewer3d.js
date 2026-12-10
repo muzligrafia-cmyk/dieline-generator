@@ -67,20 +67,27 @@ const Viewer3D = (() => {
     for (const part of model) {
       part.group = new THREE.Group(); part.group.matrixAutoUpdate = false; root.add(part.group);
       part.net.panels.forEach((pn, i) => {
-        const sh = new THREE.Shape(pn.pts.map(p => new THREE.Vector2(p.x, p.y)));
-        for (const hole of pn.holes || []) sh.holes.push(new THREE.Path(hole.map(p => new THREE.Vector2(p.x, p.y))));
+        // panels that bend (bags settling) need extra points along their edges so the bend looks smooth
+        const dense = pts => { if (!part.deform) return pts; const o = [];
+          pts.forEach((a, k) => { const b = pts[(k + 1) % pts.length], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 5)); for (let j = 0; j < n; j++) o.push({ x: a.x + (b.x - a.x) * j / n, y: a.y + (b.y - a.y) * j / n }); });
+          return o; };
+        const sh = new THREE.Shape(dense(pn.pts).map(p => new THREE.Vector2(p.x, p.y)));
+        for (const hole of pn.holes || []) sh.holes.push(new THREE.Path(dense(hole).map(p => new THREE.Vector2(p.x, p.y))));
         const geo = new THREE.ExtrudeGeometry(sh, { depth: t, bevelEnabled: false, curveSegments: 1 });
         geo.translate(0, 0, -t / 2);
         const mesh = new THREE.Mesh(geo, m.face); mesh.castShadow = true; mesh.receiveShadow = true;
         const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), m.line);
         const g = new THREE.Group(); g.add(mesh, lines); g.matrixAutoUpdate = false;
-        part.group.add(g); meshes.push({ group: g, part, i });
+        const rec = { group: g, part, i };
+        if (part.deform) { mesh.frustumCulled = lines.frustumCulled = false; rec.mesh = mesh; rec.lines = lines;
+          rec.orig = Float32Array.from(geo.attributes.position.array); rec.lorig = Float32Array.from(lines.geometry.attributes.position.array); }
+        part.group.add(g); meshes.push(rec);
       });
     }
     root.matrixAutoUpdate = false; root.matrix.identity();
     // lay the parts out side by side on the ground (base in the middle, lids to its right), far enough apart
     // that neither the flat sheets nor the folded parts overlap
-    const boxOf = (part, p) => { part.M = Fold3D.pose(part.net, part.T, p, part.angleOf); applyPanels(part); part.group.matrix.copy(NET_TO_WORLD(part.upright)); part.group.updateMatrixWorld(true); return new THREE.Box3().setFromObject(part.group); };
+    const boxOf = (part, p) => { part.bend = bendAt(part, p); part.M = Fold3D.pose(part.net, part.T, p, part.angleOf); applyPanels(part); part.group.matrix.copy(NET_TO_WORLD(part.upright)); part.group.updateMatrixWorld(true); return new THREE.Box3().setFromObject(part.group); };
     let cursor = null;
     for (const part of model) {
       const flat = boxOf(part, 0), fold = boxOf(part, 1);
@@ -105,10 +112,23 @@ const Viewer3D = (() => {
     }
     pose();
   }
+  const bendAt = (part, p) => { if (!part.deform || !part.settle) return 0; const k = clamp((p - (1 - part.settle)) / part.settle, 0, 1); return k * k * (3 - 2 * k); };
   function applyPanels(part) {
     for (const m of meshes) if (m.part === part) {
       const A = part.M[m.i]; if (!A) { m.group.visible = false; continue; }
       m.group.visible = true;
+      if (part.deform) {   // bending part: move every vertex (fold pose, then the settle) instead of moving the panel as a whole
+        const amt = part.bend || 0;
+        const go = (src, attr) => { const d = attr.array;
+          for (let k = 0; k < src.length; k += 3) { const x = src[k], y = src[k + 1], z = src[k + 2];
+            let X = A[0] * x + A[1] * y + A[2] * z + A[3], Y = A[4] * x + A[5] * y + A[6] * z + A[7], Z = A[8] * x + A[9] * y + A[10] * z + A[11];
+            if (amt > 0) [X, Y, Z] = part.deform(X, Y, Z, amt);
+            d[k] = X; d[k + 1] = Y; d[k + 2] = Z; }
+          attr.needsUpdate = true; };
+        go(m.orig, m.mesh.geometry.attributes.position); m.mesh.geometry.computeVertexNormals(); m.mesh.geometry.computeBoundingBox();
+        go(m.lorig, m.lines.geometry.attributes.position);
+        m.group.matrix.identity(); continue;
+      }
       m.group.matrix.set(A[0], A[1], A[2], A[3], A[4], A[5], A[6], A[7], A[8], A[9], A[10], A[11], 0, 0, 0, 1);
     }
   }
@@ -130,7 +150,7 @@ const Viewer3D = (() => {
     const hasLid = (model || []).some(p => p.lid), pf = hasLid ? clamp(progress / FOLD_END, 0, 1) : progress, q = hasLid ? clamp((progress - FOLD_END) / (1 - FOLD_END), 0, 1) : 0;
     const base = (model || []).find(p => !p.lid);
     for (const part of model || []) {
-      part.M = Fold3D.pose(part.net, part.T, pf, part.angleOf); applyPanels(part);
+      part.bend = bendAt(part, pf); part.M = Fold3D.pose(part.net, part.T, pf, part.angleOf); applyPanels(part);
       part.group.matrix.copy(part.lid && base && q > 0 ? lidMatrix(part, base, q).multiply(part.slot) : part.slot);
     }
     root.updateMatrixWorld(true);
